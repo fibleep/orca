@@ -25509,7 +25509,9 @@
         "loading": "Loading preview…",
         "emptyFile": "Empty file",
         "directory": "Directory",
-        "clickToPreview": "Click to preview"
+        "clickToPreview": "Click to preview",
+        "fileUnavailable": "Unable to preview this file. It may have been moved, deleted, or lives outside this workspace.",
+        "directoryNotPreviewable": "Directories cannot be previewed as files."
       }
     },
     "tab": {

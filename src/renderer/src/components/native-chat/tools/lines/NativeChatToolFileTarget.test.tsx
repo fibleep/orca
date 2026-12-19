@@ -11,7 +11,7 @@ import {
   NativeChatMarkdownImageOwnerContext,
   type NativeChatMarkdownImageOwner
 } from '../../media/images/native-chat-markdown-image-owner'
-import { clearToolFileHoverPreviewCache } from '../previews/native-chat-tool-file-hover-cache'
+import { resetToolFileHoverPreviewCache } from '../previews/native-chat-tool-file-reader'
 import { NativeChatToolFileTarget } from './NativeChatToolFileTarget'
 
 vi.mock('@/components/editor/document-images/local-image-src-reader', () => ({
@@ -60,12 +60,20 @@ function makeChunkReply(text: string, offset = 0, length = 4096) {
 function renderTarget(
   path: string,
   label: string,
-  options?: { parentToggle?: () => void }
+  options?: {
+    parentToggle?: () => void
+    owner?: NativeChatMarkdownImageOwner | null
+    onLinkClick?: typeof ON_LINK_CLICK | undefined
+    openFile?: NativeChatFileOpener | undefined
+  }
 ): HTMLElement {
+  const owner = options && 'owner' in options ? options.owner : OWNER
+  const onLinkClick = options && 'onLinkClick' in options ? options.onLinkClick : ON_LINK_CLICK
+  const openFile = options && 'openFile' in options ? options.openFile : OPEN_FILE
   render(
     <TooltipProvider>
-      <NativeChatMarkdownImageOwnerContext value={OWNER}>
-        <NativeChatLinkProviders links={{ onLinkClick: ON_LINK_CLICK, openFile: OPEN_FILE }}>
+      <NativeChatMarkdownImageOwnerContext value={owner ?? null}>
+        <NativeChatLinkProviders links={{ onLinkClick, openFile }}>
           <button type="button" onClick={options?.parentToggle}>
             <NativeChatToolFileTarget path={path} label={label} className="truncate" />
           </button>
@@ -76,7 +84,7 @@ function renderTarget(
   return screen.getByRole('link', { name: path })
 }
 
-async function advanceHoverDelay(ms = 260): Promise<void> {
+async function advanceHoverDelay(ms = 360): Promise<void> {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms)
   })
@@ -114,32 +122,35 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
-  clearToolFileHoverPreviewCache()
+  resetToolFileHoverPreviewCache()
   resetLocalImageCacheState()
   vi.useRealTimers()
   vi.clearAllMocks()
 })
 
 describe('NativeChatToolFileTarget hover previews', () => {
-  it('does not read from disk until hovered past openDelay', async () => {
+  it('defers HoverCard mounting and omits user-file access until hovered past 350ms', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const content = Array.from({ length: 18 }, (_, i) => `line ${i + 1}`).join('\n')
     READ_FILE_CHUNK.mockResolvedValue(makeChunkReply(content))
 
     const link = renderTarget('/repo/MEMORY.md', 'MEMORY.md')
+    expect(document.querySelector('[data-slot="hover-card-content"]')).toBeNull()
     expect(READ_FILE_CHUNK).not.toHaveBeenCalled()
     expect(readLocalImagePreview).not.toHaveBeenCalled()
 
-    fireEvent.pointerEnter(link, { pointerType: 'mouse' })
-    await advanceHoverDelay(100)
+    fireEvent.pointerEnter(link, { pointerType: 'mouse', buttons: 0 })
+    await advanceHoverDelay(260)
+    expect(document.querySelector('[data-slot="hover-card-content"]')).toBeNull()
     expect(READ_FILE_CHUNK).not.toHaveBeenCalled()
 
-    await advanceHoverDelay(200)
+    await advanceHoverDelay(120)
     await flushMicrotasks()
     expect(READ_FILE_CHUNK).toHaveBeenCalledTimes(1)
     expect(READ_FILE_CHUNK).toHaveBeenCalledWith(
       expect.objectContaining({
         filePath: '/repo/MEMORY.md',
+        access: undefined,
         offset: 0,
         length: 4096
       })
@@ -150,11 +161,11 @@ describe('NativeChatToolFileTarget hover previews', () => {
     expect(pre?.textContent).not.toContain('line 15')
     expect(pre?.textContent).toContain('…')
 
-    // Closing and re-hovering reuses the LRU cache without a second disk read.
+    // Closing and re-hovering reuses the cache without a second disk read.
     fireEvent.pointerLeave(link, { pointerType: 'mouse' })
     await advanceHoverDelay(150)
-    fireEvent.pointerEnter(link, { pointerType: 'mouse' })
-    await advanceHoverDelay(260)
+    fireEvent.pointerEnter(link, { pointerType: 'mouse', buttons: 0 })
+    await advanceHoverDelay(360)
     await flushMicrotasks()
     expect(READ_FILE_CHUNK).toHaveBeenCalledTimes(1)
   })
@@ -164,8 +175,8 @@ describe('NativeChatToolFileTarget hover previews', () => {
     const link = renderTarget('/repo/shots/ui.png', 'ui.png')
     expect(readLocalImagePreview).not.toHaveBeenCalled()
 
-    fireEvent.pointerEnter(link, { pointerType: 'mouse' })
-    await advanceHoverDelay(260)
+    fireEvent.pointerEnter(link, { pointerType: 'mouse', buttons: 0 })
+    await advanceHoverDelay(360)
     await flushMicrotasks()
 
     expect(readLocalImagePreview).toHaveBeenCalledTimes(1)
@@ -179,8 +190,8 @@ describe('NativeChatToolFileTarget hover previews', () => {
     STAT_FILE.mockResolvedValue({ isDirectory: false, size: 2048, mtime: 1_700_000_000_000 })
     const link = renderTarget('/repo/docs/spec.pdf', 'spec.pdf')
 
-    fireEvent.pointerEnter(link, { pointerType: 'mouse' })
-    await advanceHoverDelay(260)
+    fireEvent.pointerEnter(link, { pointerType: 'mouse', buttons: 0 })
+    await advanceHoverDelay(360)
     await flushMicrotasks()
 
     expect(STAT_FILE).toHaveBeenCalledTimes(1)
@@ -189,7 +200,7 @@ describe('NativeChatToolFileTarget hover previews', () => {
     expect(screen.getByText('Click to preview')).toBeTruthy()
   })
 
-  it('shows unavailable on read error and ignores late results after hover closes', async () => {
+  it('hides Click to preview on error and ignores late results after hover closes', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     let resolveLate: ((value: unknown) => void) | undefined
     READ_FILE_CHUNK.mockImplementationOnce(
@@ -200,8 +211,8 @@ describe('NativeChatToolFileTarget hover previews', () => {
     )
     const link = renderTarget('/repo/slow.md', 'slow.md')
 
-    fireEvent.pointerEnter(link, { pointerType: 'mouse' })
-    await advanceHoverDelay(260)
+    fireEvent.pointerEnter(link, { pointerType: 'mouse', buttons: 0 })
+    await advanceHoverDelay(360)
     expect(READ_FILE_CHUNK).toHaveBeenCalledTimes(1)
 
     fireEvent.pointerLeave(link, { pointerType: 'mouse' })
@@ -211,15 +222,16 @@ describe('NativeChatToolFileTarget hover previews', () => {
     expect(screen.queryByText('late content')).toBeNull()
 
     READ_FILE_CHUNK.mockRejectedValueOnce(new Error('ENOENT'))
-    fireEvent.pointerEnter(link, { pointerType: 'mouse' })
-    await advanceHoverDelay(260)
+    fireEvent.pointerEnter(link, { pointerType: 'mouse', buttons: 0 })
+    await advanceHoverDelay(360)
     await flushMicrotasks()
     expect(screen.getByText('Preview unavailable')).toBeTruthy()
+    expect(screen.queryByText('Click to preview')).toBeNull()
   })
 })
 
-describe('NativeChatToolFileTarget click-to-modal', () => {
-  it('opens the text preview modal without toggling its parent button and supports Open in editor', async () => {
+describe('NativeChatToolFileTarget click-to-modal and guards', () => {
+  it('opens the text preview modal with user-file access and without toggling parent or duplicating menu', async () => {
     const parentToggle = vi.fn()
     const path = '/repo/MEMORY.md'
     READ_FILE_CHUNK.mockResolvedValue(makeChunkReply('# Memory\nRemember this.'))
@@ -233,6 +245,13 @@ describe('NativeChatToolFileTarget click-to-modal', () => {
       expect(screen.getByRole('dialog')).toBeTruthy()
       expect(screen.getByText('# Memory')).toBeTruthy()
     })
+    expect(READ_FILE_CHUNK).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filePath: path,
+        access: { kind: 'user-file' }
+      })
+    )
+    expect(screen.queryByRole('button', { name: 'More actions' })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Open in editor' }))
     expect(OPEN_FILE.open).toHaveBeenCalledWith(createNativeChatFileHref(path, 'literal'), {
@@ -277,6 +296,36 @@ describe('NativeChatToolFileTarget click-to-modal', () => {
     expect(OPEN_FILE.open).toHaveBeenCalledWith(createNativeChatFileHref(path, 'literal'), {
       destination: 'editor'
     })
+  })
+
+  it('does not open a modal for unresolved relative paths and falls through to onLinkClick', () => {
+    const path = 'relative/file.md'
+    const link = renderTarget(path, 'file.md', { owner: null })
+
+    fireEvent.click(link)
+    expect(ON_LINK_CLICK).toHaveBeenCalledWith(
+      expect.anything(),
+      createNativeChatFileHref(path, 'literal')
+    )
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('renders non-interactively when NativeChatLinkProviders has no link or file handlers', () => {
+    render(
+      <TooltipProvider>
+        <NativeChatMarkdownImageOwnerContext value={OWNER}>
+          <NativeChatLinkProviders links={{ onLinkClick: undefined, openFile: undefined }}>
+            <NativeChatToolFileTarget
+              path="/repo/MEMORY.md"
+              label="MEMORY.md"
+              className="truncate"
+            />
+          </NativeChatLinkProviders>
+        </NativeChatMarkdownImageOwnerContext>
+      </TooltipProvider>
+    )
+    expect(screen.queryByRole('link')).toBeNull()
+    expect(screen.getByText('MEMORY.md')).toBeTruthy()
   })
 
   it('bypasses the modal on Cmd/Ctrl/Shift clicks', () => {

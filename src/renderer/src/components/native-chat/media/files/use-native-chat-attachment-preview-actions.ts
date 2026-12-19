@@ -150,6 +150,7 @@ export function useNativeChatAttachmentPreviewActions({
   isUnsavedPaste = false,
   isClientFile = false,
   canEditInApp = true,
+  editorActionPromoted = false,
   target,
   runtimeContext,
   onOpened
@@ -158,6 +159,8 @@ export function useNativeChatAttachmentPreviewActions({
   isUnsavedPaste?: boolean
   isClientFile?: boolean
   canEditInApp?: boolean
+  /** True when "Open in editor" is already rendered directly in the modal header. */
+  editorActionPromoted?: boolean
   target: RuntimeClientTarget | null
   runtimeContext?: RuntimeFileOperationArgs | null
   onOpened: () => void
@@ -195,8 +198,9 @@ export function useNativeChatAttachmentPreviewActions({
     [fileLinkContext, href, isClientFile, isUnsavedPaste, path]
   )
 
+  const canEditInMenu = canEditInApp && !editorActionPromoted
   const hasMenu =
-    Boolean(resolvedTarget) && Boolean(effectiveTarget) && (canEditInApp || isHtmlFilePath(path))
+    Boolean(resolvedTarget) && Boolean(effectiveTarget) && (canEditInMenu || isHtmlFilePath(path))
 
   const getActions = useCallback(
     () =>
@@ -206,12 +210,12 @@ export function useNativeChatAttachmentPreviewActions({
             href,
             target: resolvedTarget,
             fileLinkContext,
-            canEditInApp,
+            canEditInApp: canEditInMenu,
             t,
             onOpened
           })
         : [],
-    [canEditInApp, fileLinkContext, hasMenu, href, onOpened, path, resolvedTarget, t]
+    [canEditInMenu, fileLinkContext, hasMenu, href, onOpened, path, resolvedTarget, t]
   )
 
   return { hasMenu, getActions }

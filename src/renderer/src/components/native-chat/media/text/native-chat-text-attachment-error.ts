@@ -1,6 +1,10 @@
 import { translate } from '@/i18n/i18n'
 import type { Translate } from '@/i18n/use-translate'
 
+export const TOOL_FILE_UNAVAILABLE_ERROR =
+  'Unable to preview this file. It may have been moved, deleted, or lives outside this workspace.'
+export const TOOL_FILE_DIRECTORY_ERROR = 'Directories cannot be previewed as files.'
+
 export function formatAttachmentPreviewError(message: string, t: Translate = translate): string {
   switch (message) {
     case 'Unreadable attachment reply. Try again.':
@@ -72,6 +76,16 @@ export function formatAttachmentPreviewError(message: string, t: Translate = tra
       return t(
         'components.native-chat.attachmentPreview.tooLarge',
         'This file is too large to preview.'
+      )
+    case TOOL_FILE_UNAVAILABLE_ERROR:
+      return t(
+        'components.native-chat.toolFilePreview.fileUnavailable',
+        'Unable to preview this file. It may have been moved, deleted, or lives outside this workspace.'
+      )
+    case TOOL_FILE_DIRECTORY_ERROR:
+      return t(
+        'components.native-chat.toolFilePreview.directoryNotPreviewable',
+        'Directories cannot be previewed as files.'
       )
     default:
       return message

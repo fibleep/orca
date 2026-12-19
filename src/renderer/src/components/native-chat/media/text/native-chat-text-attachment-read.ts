@@ -1,6 +1,5 @@
 import { useAppStore } from '@/store/index'
 import { getPairedWebClientEnvironmentId } from '@/app-shell/platform/paired-web-client-host'
-import { encodeBase64Bytes } from '@/lib/base64-bytes'
 import { userNamedFileAccess } from '@/lib/files/access/local-file-access'
 import {
   isBrowserAttachmentFileToken,
@@ -12,17 +11,17 @@ import {
   captureRuntimeEnvironmentRequestRevision,
   getRuntimeEnvironmentRevision
 } from '@/runtime/rpc/environment-revisions/runtime-environment-revision'
-import {
-  readRuntimeFileChunk,
-  statRuntimeReadTarget
-} from '@/runtime/files/reads/runtime-file-range-client'
 import type { RuntimeClientTarget } from '../../../../../../shared/remote-runtime/host-catalog/runtime-client-target'
 import type { RuntimeStatus } from '../../../../../../shared/remote-runtime/session-graph/runtime-session-contracts'
 import type { AttachmentTextRead } from '../../../../../../shared/attachment-text/attachment-text-source'
-import { AGENT_SESSION_ATTACHMENT_MAX_BYTES } from '../../../../../../shared/agent-session/agent-session-attachments'
 import { AttachmentOverSizeLimitError } from '../../../../../../shared/agent-session/agent-session-attachment-paged-read'
 import { AGENT_SESSION_TEXT_ATTACHMENT_READ_CAPABILITY } from '../../../../../../shared/agent-session/capabilities/agent-session-runtime-capabilities'
 import { isNativeChatStagedFileInScope } from '../../drafts/native-chat-draft-attachment-staging'
+import {
+  metadataSnapshot,
+  readBlobChunk,
+  readValidatedRuntimeFileChunk
+} from './native-chat-runtime-chunk-read'
 
 const STAGED_EXPIRED_ERROR = 'This attachment is no longer pending on this device.'
 const STAGED_CHANGED_ERROR = 'Attachment changed while it was loading.'
@@ -41,39 +40,6 @@ export function isPairedStagedAttachmentTarget(
     isBrowserAttachmentFileToken(path) ||
     getPairedWebClientEnvironmentId(useAppStore.getState()) !== null
   )
-}
-
-function metadataSnapshot(size: number, mtime: number, ctime = 0): string {
-  const hex = (n: number) =>
-    Math.max(0, Math.trunc(Number.isFinite(n) ? n : 0))
-      .toString(16)
-      .padStart(16, '0')
-      .slice(-16)
-  return `${hex(size)}${hex(Math.round(mtime * 1000))}${hex(Math.round(ctime * 1000))}${'0'.repeat(16)}`
-}
-
-async function readBlobChunk(
-  blob: Blob,
-  snapshot: string,
-  { offset, length, expectedSnapshot }: Parameters<AttachmentTextRead>[0],
-  signal?: AbortSignal
-) {
-  signal?.throwIfAborted()
-  if (blob.size > AGENT_SESSION_ATTACHMENT_MAX_BYTES) {
-    throw new AttachmentOverSizeLimitError('This file is too large to preview.')
-  }
-  if (expectedSnapshot && expectedSnapshot !== snapshot) {
-    throw new Error(STAGED_CHANGED_ERROR)
-  }
-  const bytes = new Uint8Array(await blob.slice(offset, offset + length).arrayBuffer())
-  signal?.throwIfAborted()
-  return {
-    snapshot,
-    size: blob.size,
-    bytesRead: bytes.length,
-    contentBase64: encodeBase64Bytes(bytes),
-    eof: offset + bytes.length >= blob.size
-  }
 }
 
 function createStagedChatAttachmentReader(stagedScope: string): AttachmentTextRead {
@@ -100,7 +66,8 @@ function createStagedChatAttachmentReader(stagedScope: string): AttachmentTextRe
           file,
           metadataSnapshot(file.size, file.lastModified),
           request,
-          signal
+          signal,
+          STAGED_CHANGED_ERROR
         )
         assertCurrent(request.path)
         return chunk
@@ -114,40 +81,14 @@ function createStagedChatAttachmentReader(stagedScope: string): AttachmentTextRe
         access: userNamedFileAccess()
       }
       try {
-        const chunk = await wait(
-          readRuntimeFileChunk(localArgs, null, request.offset, request.length),
-          signal
-        )
-        signal?.throwIfAborted()
-        assertCurrent(request.path)
-        const meta =
-          chunk.size !== undefined && chunk.mtime !== undefined
-            ? { size: chunk.size, mtime: chunk.mtime, ctime: chunk.ctime ?? 0 }
-            : await wait(statRuntimeReadTarget(localArgs), signal).then((stat) => {
-                if (stat.isDirectory) {
-                  throw new Error(STAGED_READ_ERROR)
-                }
-                return { size: stat.size, mtime: stat.mtime, ctime: stat.ctime ?? 0 }
-              })
-        signal?.throwIfAborted()
-        assertCurrent(request.path)
-        if (meta.size > AGENT_SESSION_ATTACHMENT_MAX_BYTES) {
-          throw new AttachmentOverSizeLimitError('This file is too large to preview.')
-        }
-        const snapshot = metadataSnapshot(meta.size, meta.mtime, meta.ctime)
-        if (
-          (request.expectedSnapshot && request.expectedSnapshot !== snapshot) ||
-          chunk.bytesRead !== Math.min(request.length, Math.max(0, meta.size - request.offset))
-        ) {
-          throw new Error(STAGED_CHANGED_ERROR)
-        }
-        return {
-          snapshot,
-          size: meta.size,
-          bytesRead: chunk.bytesRead,
-          contentBase64: chunk.contentBase64,
-          eof: request.offset + chunk.bytesRead >= meta.size
-        }
+        const { chunk } = await readValidatedRuntimeFileChunk(localArgs, request, {
+          signal,
+          timeoutMs: 15_000,
+          assertCurrent: () => assertCurrent(request.path),
+          directoryError: STAGED_READ_ERROR,
+          changedError: STAGED_CHANGED_ERROR
+        })
+        return chunk
       } catch (error) {
         signal?.throwIfAborted()
         if (
@@ -171,7 +112,8 @@ export function createChatAttachmentReader(
 ): AttachmentTextRead {
   if (text !== undefined) {
     const blob = new Blob([text])
-    return (request, signal) => readBlobChunk(blob, '0'.repeat(64), request, signal)
+    return (request, signal) =>
+      readBlobChunk(blob, '0'.repeat(64), request, signal, STAGED_CHANGED_ERROR)
   }
   if (stagedScope) {
     return createStagedChatAttachmentReader(stagedScope)

@@ -2,7 +2,6 @@ import { Suspense, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
-import { isHtmlFilePath } from '@/components/terminal-pane/links/files/local-html-file-destinations'
 import { useTranslate, type Translate } from '@/i18n/use-translate'
 import { CsvViewer, ImageViewer, MediaViewer } from '@/components/editor/editor-lazy-views'
 import type { RuntimeFileOperationArgs } from '@/runtime/files/runtime-file-client-types'
@@ -278,6 +277,7 @@ function FilePreviewDialog({
     path,
     isClientFile: Boolean(stagedScope),
     canEditInApp: viewable,
+    editorActionPromoted: Boolean(onOpenInEditor),
     target,
     runtimeContext,
     onOpened: onClose
@@ -327,7 +327,7 @@ function FilePreviewDialog({
                 }
               : undefined
           }
-          menu={onOpenInEditor && !isHtmlFilePath(path) ? undefined : menu}
+          menu={menu}
         />
         {saveError ? (
           <div

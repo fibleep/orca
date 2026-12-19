@@ -14,11 +14,15 @@ export function NativeChatLinkProviders({
   links: Pick<NativeChatLinkActions, 'onLinkClick' | 'openFile'>
   children: ReactNode
 }): React.JSX.Element {
+  const content =
+    links.onLinkClick || links.openFile ? (
+      <NativeChatToolFilePreviewProvider>{children}</NativeChatToolFilePreviewProvider>
+    ) : (
+      children
+    )
   return (
     <NativeChatLinkClickContext value={links.onLinkClick}>
-      <NativeChatFileOpenContext value={links.openFile}>
-        <NativeChatToolFilePreviewProvider>{children}</NativeChatToolFilePreviewProvider>
-      </NativeChatFileOpenContext>
+      <NativeChatFileOpenContext value={links.openFile}>{content}</NativeChatFileOpenContext>
     </NativeChatLinkClickContext>
   )
 }

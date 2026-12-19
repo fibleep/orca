@@ -1,7 +1,6 @@
 import { useMemo, useRef, useState, useEffect, useCallback } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
-import { isHtmlFilePath } from '@/components/terminal-pane/links/files/local-html-file-destinations'
 import { saveNativeChatAttachment } from '../files/native-chat-attachment-save'
 import { NativeChatAttachmentPreviewHeader } from '../files/NativeChatAttachmentPreviewHeader'
 import { useNativeChatAttachmentPreviewActions } from '../files/use-native-chat-attachment-preview-actions'
@@ -165,6 +164,7 @@ export function NativeChatTextAttachmentPreview({
     path,
     isUnsavedPaste: text !== undefined,
     isClientFile: Boolean(stagedScope),
+    editorActionPromoted: Boolean(onOpenInEditor),
     target,
     runtimeContext,
     onOpened: close
@@ -217,7 +217,7 @@ export function NativeChatTextAttachmentPreview({
                 }
               : undefined
           }
-          menu={onOpenInEditor && !isHtmlFilePath(path) ? undefined : menu}
+          menu={menu}
         />
         {error ? (
           <div

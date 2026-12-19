@@ -71,11 +71,10 @@ function ViewerDialogShell(props: Viewer.NativeChatMediaViewerProps): React.JSX.
       {...focusHandlers}
       onInteractOutside={(event) => {
         props.onInteractOutside?.(event)
-        if (event.defaultPrevented) {
-          return
+        if (!event.defaultPrevented) {
+          event.preventDefault()
+          void actionsRef.current?.close()
         }
-        event.preventDefault()
-        void actionsRef.current?.close()
       }}
       onEscapeKeyDown={(event) => actionsRef.current?.onEscapeKeyDown(event)}
       onKeyDown={(event) => actionsRef.current?.onKeyDown(event)}
@@ -385,6 +384,7 @@ function ViewerBody({
         <NativeChatMediaViewerDock
           title={title}
           src={hasUsableOriginal ? originalSrc : null}
+          isVideo={isVideo}
           panZoom={panZoom}
           inVideoTab={!!videoTab}
           annotating={annotating}

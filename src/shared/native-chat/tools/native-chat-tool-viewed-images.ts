@@ -14,13 +14,12 @@ import { toolFilePath } from './native-chat-tool-summary'
 
 const NO_IMAGES: NativeChatImageRefBlock[] = []
 
-/** The raster image a file-read tool names. A shell read (Codex's `cat x.png`) and an SVG read hand
- *  the agent text, not a picture; hosts read only absolute paths. */
-export function nativeChatToolImageReadPath(
-  call: Pick<NativeChatToolCallBlock, 'name' | 'input' | 'mcpIdentity'>
+function nativeChatToolImagePath(
+  call: Pick<NativeChatToolCallBlock, 'name' | 'input' | 'mcpIdentity'>,
+  category: 'read' | 'fileChange'
 ): string | null {
   if (
-    nativeChatToolCategory(call.name, call.mcpIdentity) !== 'read' ||
+    nativeChatToolCategory(call.name, call.mcpIdentity) !== category ||
     nativeChatFullCommand(call.input) !== null
   ) {
     return null
@@ -29,18 +28,19 @@ export function nativeChatToolImageReadPath(
   return path !== null && isRuntimePathAbsolute(path) && isRasterImagePath(path) ? path : null
 }
 
+/** The raster image a file-read tool names. A shell read (Codex's `cat x.png`) and an SVG read hand
+ *  the agent text, not a picture; hosts read only absolute paths. */
+export function nativeChatToolImageReadPath(
+  call: Pick<NativeChatToolCallBlock, 'name' | 'input' | 'mcpIdentity'>
+): string | null {
+  return nativeChatToolImagePath(call, 'read')
+}
+
 /** The raster image a file-write or edit tool names (e.g. write_file, write_to_file, Write). */
 export function nativeChatToolImageWritePath(
   call: Pick<NativeChatToolCallBlock, 'name' | 'input' | 'mcpIdentity'>
 ): string | null {
-  if (
-    nativeChatToolCategory(call.name, call.mcpIdentity) !== 'fileChange' ||
-    nativeChatFullCommand(call.input) !== null
-  ) {
-    return null
-  }
-  const path = toolFilePath(call.input)
-  return path !== null && isRuntimePathAbsolute(path) && isRasterImagePath(path) ? path : null
+  return nativeChatToolImagePath(call, 'fileChange')
 }
 
 /** Images a run's tools showed the agent: the raster file a successful read or write names, else what a call returned. */

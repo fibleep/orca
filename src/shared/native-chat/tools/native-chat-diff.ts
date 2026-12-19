@@ -1,6 +1,7 @@
 import { countLinesLikeSplit } from '../../source-control/diff/large-diff-render-limit'
 import { sliceAtCodeUnitLimit } from '../../text/surrogate-safe-text-slice'
 import { isRecord } from '../../agent-status/child-work/agent-status-child-work-value-guards'
+import { toolFilePath } from './native-chat-tool-summary'
 
 export type NativeChatDiffLineKind = 'add' | 'del' | 'context' | 'meta'
 
@@ -216,9 +217,8 @@ export function diffFromToolCall(
   if (changed.length === 0) {
     return null
   }
-  const path = input.file_path ?? input.path ?? input.AbsolutePath ?? input.TargetFile ?? input.Path
-  const prefix: NativeChatDiffLine[] =
-    typeof path === 'string' ? [{ kind: 'meta', text: path }] : []
+  const path = toolFilePath(input)
+  const prefix: NativeChatDiffLine[] = path !== null ? [{ kind: 'meta', text: path }] : []
   const combined = [...prefix, ...changed]
   return truncated || combined.length > maxLines
     ? [...combined.slice(0, maxLines - 1), DIFF_TRUNCATED_LINE]

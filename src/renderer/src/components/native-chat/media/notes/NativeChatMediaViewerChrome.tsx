@@ -15,6 +15,7 @@ import type { NativeChatMediaViewerStep } from './native-chat-media-viewport-key
 export function NativeChatMediaViewerDock({
   title,
   src,
+  isVideo = false,
   panZoom,
   inVideoTab = false,
   annotating,
@@ -37,6 +38,7 @@ export function NativeChatMediaViewerDock({
 }: {
   title: string
   src: string | null
+  isVideo?: boolean
   inVideoTab?: boolean
   panZoom: PanZoomViewport
   annotating: boolean
@@ -262,7 +264,7 @@ export function NativeChatMediaViewerDock({
           <NativeChatMediaViewerFileActions
             title={title}
             src={src}
-            isVideo={Boolean(transport)}
+            isVideo={isVideo}
             onOpenInEditor={onOpenInEditor}
             noteCount={noteCount}
           />

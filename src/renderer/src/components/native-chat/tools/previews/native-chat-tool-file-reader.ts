@@ -1,12 +1,19 @@
 import { decodeBase64Bytes } from '@/lib/base64-bytes'
 import { userNamedFileAccess } from '@/lib/files/access/local-file-access'
 import {
+  mapTerminalFilePath,
+  terminalLinkWslDistro
+} from '@/components/terminal-pane/host-files/terminal-file-path-mapping'
+import {
   rangeReadTarget,
   readRuntimeFileChunk,
   statRuntimeReadTarget
 } from '@/runtime/files/reads/runtime-file-range-client'
 import { readRuntimeFileContent } from '@/runtime/files/reads/runtime-file-read-client'
-import { getRelativePathInsideWorktree } from '@/runtime/files/runtime-file-routing'
+import {
+  getRelativePathInsideWorktree,
+  getRuntimeFileReadScope
+} from '@/runtime/files/runtime-file-routing'
 import type {
   RuntimeFileOperationArgs,
   RuntimeFileReadArgs
@@ -15,6 +22,7 @@ import { sharedPromiseSettlementWaiters } from '../../../../../../shared/concurr
 import { isRuntimePathAbsolute } from '../../../../../../shared/file-access/cross-platform-path'
 import { nativeChatAttachmentPreviewKind } from '../../../../../../shared/native-chat/attachments/native-chat-attachment-preview-kind'
 import { resolveNativeChatFileLink } from '../../links/actions/native-chat-file-link'
+import { createHoverPreviewCache } from '../../links/previews/native-chat-hover-preview-cache'
 import {
   nativeChatImageFileLinkContext,
   type NativeChatMarkdownImageOwner
@@ -23,7 +31,8 @@ import {
 export const HOVER_PREVIEW_MAX_BYTES = 4096
 export const HOVER_PREVIEW_MAX_LINES = 14
 const HOVER_READ_TIMEOUT_MS = 10_000
-const REMOTE_OUTSIDE_WORKTREE_ERROR = 'Remote file is outside the owning runtime worktree'
+const HOVER_CACHE_FRESH_MS = 10_000
+const HOVER_CACHE_MAX_ENTRIES = 50
 
 export type ToolFileHoverPreview =
   | {
@@ -43,6 +52,38 @@ export type ToolFileHoverPreview =
       reason: 'directory' | 'unreadable'
     }
 
+let hoverPreviewCache = createHoverPreviewCache<ToolFileHoverPreview>({
+  freshMs: HOVER_CACHE_FRESH_MS,
+  maxEntries: HOVER_CACHE_MAX_ENTRIES
+})
+
+export function toolFileHoverCacheKey(
+  runtimeContext: RuntimeFileOperationArgs,
+  sessionId: string | null | undefined,
+  absolutePath: string
+): string {
+  const scope =
+    getRuntimeFileReadScope(runtimeContext.target, runtimeContext.connectionId) ?? 'local'
+  return JSON.stringify([
+    scope,
+    runtimeContext.worktreeId ?? '',
+    runtimeContext.expectedEnvironmentPairingRevision ?? '',
+    sessionId ?? '',
+    absolutePath
+  ])
+}
+
+export function readCachedToolFileHoverPreview(key: string): ToolFileHoverPreview | null {
+  return hoverPreviewCache.read(key)
+}
+
+export function resetToolFileHoverPreviewCache(): void {
+  hoverPreviewCache = createHoverPreviewCache<ToolFileHoverPreview>({
+    freshMs: HOVER_CACHE_FRESH_MS,
+    maxEntries: HOVER_CACHE_MAX_ENTRIES
+  })
+}
+
 export function resolveToolFileRuntimePath(
   href: string,
   rawPath: string,
@@ -52,19 +93,28 @@ export function resolveToolFileRuntimePath(
   runtimeContext: RuntimeFileOperationArgs | null
 } {
   const fileLinkContext = nativeChatImageFileLinkContext(owner) ?? owner?.fileLinkContext ?? null
-  const absolutePath =
+  const rawAbsolutePath =
     resolveNativeChatFileLink(href, fileLinkContext)?.absolutePath ??
     (isRuntimePathAbsolute(rawPath) ? rawPath : null)
-  return {
-    absolutePath,
-    runtimeContext: owner?.runtimeContext ?? null
-  }
+  const runtimeContext = owner?.runtimeContext ?? null
+  const absolutePath =
+    rawAbsolutePath &&
+    runtimeContext?.target.kind === 'local' &&
+    !runtimeContext.connectionId &&
+    fileLinkContext
+      ? mapTerminalFilePath(
+          rawAbsolutePath,
+          fileLinkContext.worktreePath,
+          terminalLinkWslDistro(undefined, fileLinkContext.runtimeEnvironmentId)
+        )
+      : rawAbsolutePath
+  return { absolutePath, runtimeContext }
 }
 
 export function buildToolFileReadArgs(
   runtimeContext: RuntimeFileOperationArgs,
   absolutePath: string,
-  wakeWslDistro: boolean
+  options: { allowUserNamedAccess: boolean; wakeWslDistro: boolean }
 ): RuntimeFileReadArgs {
   if (runtimeContext.target.kind === 'environment') {
     return {
@@ -87,8 +137,9 @@ export function buildToolFileReadArgs(
   return {
     target: { kind: 'local' },
     filePath: absolutePath,
-    access: userNamedFileAccess(),
-    ...(wakeWslDistro ? { wakeWslDistro: true } : {})
+    // Passive hover reads stay confined to workspace/floating roots; only click opens grant user-file access.
+    ...(options.allowUserNamedAccess ? { access: userNamedFileAccess() } : {}),
+    ...(options.wakeWslDistro ? { wakeWslDistro: true } : {})
   }
 }
 
@@ -101,7 +152,7 @@ export function waitForToolFileRead<T>(
 }
 
 /** Drop a split UTF-8 code point at the end of a bounded read so the last line never shows U+FFFD. */
-function trimIncompleteUtf8Tail(bytes: Uint8Array, eof: boolean): Uint8Array {
+export function trimIncompleteUtf8Tail(bytes: Uint8Array, eof: boolean): Uint8Array {
   if (eof || bytes.length === 0) {
     return bytes
   }
@@ -118,7 +169,7 @@ function trimIncompleteUtf8Tail(bytes: Uint8Array, eof: boolean): Uint8Array {
   return bytes
 }
 
-function textPreviewFromBytes(
+export function textPreviewFromBytes(
   bytes: Uint8Array,
   eof: boolean,
   size?: number,
@@ -154,31 +205,24 @@ export async function readToolFileHoverPreview(
   signal: AbortSignal
 ): Promise<ToolFileHoverPreview> {
   const kind = nativeChatAttachmentPreviewKind(absolutePath)
-  const readArgs = buildToolFileReadArgs(runtimeContext, absolutePath, false)
+  const readArgs = buildToolFileReadArgs(runtimeContext, absolutePath, {
+    allowUserNamedAccess: false,
+    wakeWslDistro: false
+  })
   try {
     if (kind === 'pdf' || kind === 'video' || kind === 'audio' || kind === 'none') {
       if (runtimeContext.connectionId) {
         return { kind: 'binary' }
       }
-      try {
-        const stat = await waitForToolFileRead(
-          statRuntimeReadTarget(readArgs),
-          signal,
-          HOVER_READ_TIMEOUT_MS
-        )
-        signal.throwIfAborted()
-        return stat.isDirectory
-          ? { kind: 'error', reason: 'directory' }
-          : { kind: 'binary', size: stat.size, mtime: stat.mtime }
-      } catch (error) {
-        if (signal.aborted) {
-          throw error
-        }
-        if (error instanceof Error && error.message === REMOTE_OUTSIDE_WORKTREE_ERROR) {
-          return { kind: 'binary' }
-        }
-        throw error
-      }
+      const stat = await waitForToolFileRead(
+        statRuntimeReadTarget(readArgs),
+        signal,
+        HOVER_READ_TIMEOUT_MS
+      )
+      signal.throwIfAborted()
+      return stat.isDirectory
+        ? { kind: 'error', reason: 'directory' }
+        : { kind: 'binary', size: stat.size, mtime: stat.mtime }
     }
 
     if (runtimeContext.connectionId) {
@@ -215,4 +259,26 @@ export async function readToolFileHoverPreview(
     }
     return { kind: 'error', reason: isDirectoryError(error) ? 'directory' : 'unreadable' }
   }
+}
+
+export async function loadToolFileHoverPreview(
+  key: string,
+  runtimeContext: RuntimeFileOperationArgs,
+  absolutePath: string,
+  signal: AbortSignal
+): Promise<ToolFileHoverPreview> {
+  let latestError: ToolFileHoverPreview | null = null
+  const value = await hoverPreviewCache.load(
+    key,
+    async () => {
+      const result = await readToolFileHoverPreview(runtimeContext, absolutePath, signal)
+      if (result.kind === 'error') {
+        latestError = result
+        return null
+      }
+      return result
+    },
+    () => !signal.aborted
+  )
+  return value ?? latestError ?? { kind: 'error', reason: 'unreadable' }
 }
