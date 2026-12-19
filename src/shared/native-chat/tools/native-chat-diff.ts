@@ -216,7 +216,7 @@ export function diffFromToolCall(
   if (changed.length === 0) {
     return null
   }
-  const path = input.file_path ?? input.path
+  const path = input.file_path ?? input.path ?? input.AbsolutePath ?? input.TargetFile ?? input.Path
   const prefix: NativeChatDiffLine[] =
     typeof path === 'string' ? [{ kind: 'meta', text: path }] : []
   const combined = [...prefix, ...changed]

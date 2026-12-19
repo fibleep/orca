@@ -116,12 +116,14 @@ export function NativeChatAttachmentPreviewHeader({
   title,
   copy,
   save,
+  onOpenInEditor,
   menu
 }: {
   filePath: string
   title: string
   copy?: NativeChatAttachmentPreviewCopyAction
   save: NativeChatAttachmentPreviewSaveAction
+  onOpenInEditor?: () => void
   menu?: NativeChatAttachmentPreviewMenu
 }): React.JSX.Element {
   const t = useTranslate()
@@ -140,6 +142,10 @@ export function NativeChatAttachmentPreviewHeader({
       ? t('components.native-chat.copyMessage.copied', 'Copied')
       : copyName
   const saveLabel = t('components.native-chat.textAttachmentPreview.saveFile', 'Save file')
+  const openInEditorLabel = t(
+    'components.native-chat.textAttachmentPreview.openInEditor',
+    'Open in editor'
+  )
   const moreActionsLabel = t(
     'components.native-chat.textAttachmentPreview.moreActions',
     'More actions'
@@ -155,6 +161,12 @@ export function NativeChatAttachmentPreviewHeader({
         </DialogTitle>
       </div>
       <div className="flex shrink-0 items-center gap-0.5">
+        {onOpenInEditor ? (
+          <Button type="button" variant="ghost-muted" size="toolbar" onClick={onOpenInEditor}>
+            <FileCode2 className="size-3.5" />
+            <span>{openInEditorLabel}</span>
+          </Button>
+        ) : null}
         {copy ? (
           <HeaderIconButton
             label={copyName}

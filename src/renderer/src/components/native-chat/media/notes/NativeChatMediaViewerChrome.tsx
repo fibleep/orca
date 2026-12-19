@@ -262,6 +262,7 @@ export function NativeChatMediaViewerDock({
           <NativeChatMediaViewerFileActions
             title={title}
             src={src}
+            isVideo={Boolean(transport)}
             onOpenInEditor={onOpenInEditor}
             noteCount={noteCount}
           />

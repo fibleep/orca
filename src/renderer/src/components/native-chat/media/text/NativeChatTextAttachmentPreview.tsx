@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, useEffect, useCallback } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
+import { isHtmlFilePath } from '@/components/terminal-pane/links/files/local-html-file-destinations'
 import { saveNativeChatAttachment } from '../files/native-chat-attachment-save'
 import { NativeChatAttachmentPreviewHeader } from '../files/NativeChatAttachmentPreviewHeader'
 import { useNativeChatAttachmentPreviewActions } from '../files/use-native-chat-attachment-preview-actions'
@@ -12,6 +13,7 @@ import type { RuntimeClientTarget } from '../../../../../../shared/remote-runtim
 import { createAttachmentTextPreviewHook } from '../../../../../../shared/attachment-text/use-attachment-text-preview'
 import {
   ATTACHMENT_TEXT_COPY_MAX_BYTES,
+  type AttachmentTextRead,
   type AttachmentTextSource
 } from '../../../../../../shared/attachment-text/attachment-text-source'
 import { AttachmentTextScrollView } from './AttachmentTextScrollView'
@@ -89,6 +91,8 @@ export function NativeChatTextAttachmentPreview({
   stagedScope,
   target,
   runtimeContext,
+  reader,
+  onOpenInEditor,
   onClose
 }: {
   path: string
@@ -96,13 +100,15 @@ export function NativeChatTextAttachmentPreview({
   stagedScope?: string
   target: RuntimeClientTarget | null
   runtimeContext?: RuntimeFileOperationArgs | null
+  reader?: AttachmentTextRead
+  onOpenInEditor?: () => void
   onClose: () => void
 }) {
   const t = useTranslate()
   useUiLanguageRevision()
   const read = useMemo(
-    () => createChatAttachmentReader(target, text, stagedScope),
-    [stagedScope, target, text]
+    () => reader ?? createChatAttachmentReader(target, text, stagedScope),
+    [reader, stagedScope, target, text]
   )
   const { source, revision, busy, error, setError, setBusy, demand, retry } =
     useAttachmentTextPreview(path, read)
@@ -203,7 +209,15 @@ export function NativeChatTextAttachmentPreview({
             disabled: busy || source.size === null,
             saving: busy && busyAction === 'save'
           }}
-          menu={menu}
+          onOpenInEditor={
+            onOpenInEditor
+              ? () => {
+                  close()
+                  onOpenInEditor()
+                }
+              : undefined
+          }
+          menu={onOpenInEditor && !isHtmlFilePath(path) ? undefined : menu}
         />
         {error ? (
           <div

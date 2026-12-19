@@ -2,6 +2,7 @@ import { Suspense, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
+import { isHtmlFilePath } from '@/components/terminal-pane/links/files/local-html-file-destinations'
 import { useTranslate, type Translate } from '@/i18n/use-translate'
 import { CsvViewer, ImageViewer, MediaViewer } from '@/components/editor/editor-lazy-views'
 import type { RuntimeFileOperationArgs } from '@/runtime/files/runtime-file-client-types'
@@ -12,7 +13,10 @@ import {
   attachmentBase64Ranges,
   AttachmentOverSizeLimitError
 } from '../../../../../../shared/agent-session/agent-session-attachment-paged-read'
-import { attachmentTextBytes } from '../../../../../../shared/attachment-text/attachment-text-source'
+import {
+  attachmentTextBytes,
+  type AttachmentTextRead
+} from '../../../../../../shared/attachment-text/attachment-text-source'
 import { formatBytesOneDecimal } from '../../../../../../shared/text/format-bytes'
 import { filePreviewForPath } from '../../../../../../shared/file-preview/file-preview-kind'
 import {
@@ -38,6 +42,8 @@ type Props = {
   stagedScope?: string
   target: RuntimeClientTarget | null
   runtimeContext?: RuntimeFileOperationArgs | null
+  reader?: AttachmentTextRead
+  onOpenInEditor?: () => void
   onClose: () => void
 }
 
@@ -47,6 +53,8 @@ export function NativeChatAttachmentPreview({
   stagedScope,
   target,
   runtimeContext,
+  reader,
+  onOpenInEditor,
   onClose
 }: Props) {
   const kind = nativeChatAttachmentPreviewKind(path)
@@ -58,6 +66,8 @@ export function NativeChatAttachmentPreview({
         stagedScope={stagedScope}
         target={target}
         runtimeContext={runtimeContext}
+        reader={reader}
+        onOpenInEditor={onOpenInEditor}
         onClose={onClose}
       />
     )
@@ -69,6 +79,8 @@ export function NativeChatAttachmentPreview({
       stagedScope={stagedScope}
       target={target}
       runtimeContext={runtimeContext}
+      reader={reader}
+      onOpenInEditor={onOpenInEditor}
       onClose={onClose}
     />
   )
@@ -81,9 +93,10 @@ async function* storedRanges(
   maxBytes: number,
   signal: AbortSignal,
   onProgress: (bytes: number, total: number) => void = () => {},
-  stagedScope?: string
+  stagedScope?: string,
+  reader?: AttachmentTextRead
 ): AsyncGenerator<string> {
-  const read = createChatAttachmentReader(target, undefined, stagedScope)
+  const read = reader ?? createChatAttachmentReader(target, undefined, stagedScope)
   for await (const range of attachmentBase64Ranges(
     (request) => read(request, signal),
     path,
@@ -115,7 +128,8 @@ async function loadStoredAttachment(
   target: RuntimeClientTarget | null,
   signal: AbortSignal,
   onProgress: (bytes: number, total: number) => void,
-  stagedScope?: string
+  stagedScope?: string,
+  reader?: AttachmentTextRead
 ): Promise<Loaded> {
   // Players and the grid need bytes; each range is decoded as it arrives, not in one pass at the end.
   const parts: Uint8Array<ArrayBuffer>[] = []
@@ -132,7 +146,8 @@ async function loadStoredAttachment(
       size = total
       onProgress(bytes, total)
     },
-    stagedScope
+    stagedScope,
+    reader
   )) {
     ranges.push(range)
     if (!whole) {
@@ -173,6 +188,8 @@ function FilePreviewDialog({
   stagedScope,
   target,
   runtimeContext,
+  reader,
+  onOpenInEditor,
   onClose
 }: Omit<Props, 'text'> & { kind: NativeChatAttachmentPreviewKind }) {
   const t = useTranslate()
@@ -200,7 +217,8 @@ function FilePreviewDialog({
       target,
       controller.signal,
       (bytes, total) => !controller.signal.aborted && setState({ status: 'loading', bytes, total }),
-      stagedScope
+      stagedScope,
+      reader
     ).then(
       (loaded) => {
         mediaUrl = loaded.mediaUrl
@@ -222,7 +240,7 @@ function FilePreviewDialog({
         URL.revokeObjectURL(mediaUrl)
       }
     }
-  }, [attempt, kind, path, stagedScope, target, viewable])
+  }, [attempt, kind, path, reader, stagedScope, target, viewable])
 
   const loaded = state.status === 'ready' ? state : null
   const save = (): void => {
@@ -241,7 +259,8 @@ function FilePreviewDialog({
             AGENT_SESSION_ATTACHMENT_MAX_BYTES,
             signal,
             undefined,
-            stagedScope
+            stagedScope,
+            reader
           ),
       () => signal.throwIfAborted()
     ).then(
@@ -271,6 +290,8 @@ function FilePreviewDialog({
         stagedScope={stagedScope}
         target={target}
         runtimeContext={runtimeContext}
+        reader={reader}
+        onOpenInEditor={onOpenInEditor}
         onClose={onClose}
       />
     )
@@ -298,7 +319,15 @@ function FilePreviewDialog({
             disabled: saving || (viewable && !loaded),
             saving
           }}
-          menu={menu}
+          onOpenInEditor={
+            onOpenInEditor
+              ? () => {
+                  onClose()
+                  onOpenInEditor()
+                }
+              : undefined
+          }
+          menu={onOpenInEditor && !isHtmlFilePath(path) ? undefined : menu}
         />
         {saveError ? (
           <div

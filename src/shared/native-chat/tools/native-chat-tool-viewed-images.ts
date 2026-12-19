@@ -29,7 +29,21 @@ export function nativeChatToolImageReadPath(
   return path !== null && isRuntimePathAbsolute(path) && isRasterImagePath(path) ? path : null
 }
 
-/** Images a run's tools showed the agent: the raster file a successful read names, else what a call returned. */
+/** The raster image a file-write or edit tool names (e.g. write_file, write_to_file, Write). */
+export function nativeChatToolImageWritePath(
+  call: Pick<NativeChatToolCallBlock, 'name' | 'input' | 'mcpIdentity'>
+): string | null {
+  if (
+    nativeChatToolCategory(call.name, call.mcpIdentity) !== 'fileChange' ||
+    nativeChatFullCommand(call.input) !== null
+  ) {
+    return null
+  }
+  const path = toolFilePath(call.input)
+  return path !== null && isRuntimePathAbsolute(path) && isRasterImagePath(path) ? path : null
+}
+
+/** Images a run's tools showed the agent: the raster file a successful read or write names, else what a call returned. */
 export function nativeChatToolRunViewedImages(
   blocks: readonly NativeChatBlock[]
 ): NativeChatImageRefBlock[] {
@@ -38,7 +52,9 @@ export function nativeChatToolRunViewedImages(
     !blocks.some(
       (block) =>
         isToolCallBlock(block) &&
-        (Boolean(block.outputImagePaths?.length) || nativeChatToolImageReadPath(block) !== null)
+        (Boolean(block.outputImagePaths?.length) ||
+          nativeChatToolImageReadPath(block) !== null ||
+          nativeChatToolImageWritePath(block) !== null)
     )
   ) {
     return NO_IMAGES
@@ -48,13 +64,24 @@ export function nativeChatToolRunViewedImages(
     if (!call) {
       continue
     }
-    const path = nativeChatToolImageReadPath(call)
-    if (path === null) {
-      call.outputImagePaths?.forEach((stored) => paths.add(stored))
-    } else if (nativeChatToolLineLabel(call, result).verb === 'read') {
+    const readPath = nativeChatToolImageReadPath(call)
+    if (readPath !== null) {
       // Only a read that finished without error showed the agent its image.
-      paths.add(path)
+      if (nativeChatToolLineLabel(call, result).verb === 'read') {
+        paths.add(readPath)
+      }
+      continue
     }
+    const writePath = nativeChatToolImageWritePath(call)
+    if (writePath !== null) {
+      if (nativeChatToolLineLabel(call, result).verb === 'edited') {
+        paths.add(writePath)
+      } else {
+        call.outputImagePaths?.forEach((stored) => paths.add(stored))
+      }
+      continue
+    }
+    call.outputImagePaths?.forEach((stored) => paths.add(stored))
   }
   return Array.from(paths, (path) => ({ type: 'image-ref', path }))
 }

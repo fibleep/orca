@@ -25502,6 +25502,14 @@
         "seconds": "{{seconds}}s",
         "minutesSeconds": "{{minutes}}m {{seconds}}s",
         "hoursMinutesSeconds": "{{hours}}h {{minutes}}m {{seconds}}s"
+      },
+      "toolFilePreview": {
+        "unavailable": "Preview unavailable",
+        "clickToOpenViewer": "Click to open viewer",
+        "loading": "Loading preview…",
+        "emptyFile": "Empty file",
+        "directory": "Directory",
+        "clickToPreview": "Click to preview"
       }
     },
     "tab": {

@@ -73,7 +73,8 @@ export function NativeChatImageViewer({
   stagedScope,
   opener,
   notesOffset = 0,
-  startAnnotating = false
+  startAnnotating = false,
+  onOpenInEditor
 }: {
   blocks: readonly ImageRef[]
   /** The image shown; null when closed. */
@@ -89,6 +90,7 @@ export function NativeChatImageViewer({
   notesOffset?: number
   /** Opens ready to place notes, as Annotate in the chat's image set asks. */
   startAnnotating?: boolean
+  onOpenInEditor?: () => void
 }): React.JSX.Element {
   const block = index === null ? undefined : blocks[index]
   const sessionId = useNativeChatVisualOwner()?.sessionId
@@ -155,6 +157,7 @@ export function NativeChatImageViewer({
       position={index === null ? undefined : { index, count: blocks.length }}
       onInteractOutside={keepPreviewOpenForChatMenu}
       copySrc={copyableNativeChatImageSrc(read.originalSrc)}
+      onOpenInEditor={onOpenInEditor}
       fallback={<ImageLabelChip label={label} />}
     />
   )

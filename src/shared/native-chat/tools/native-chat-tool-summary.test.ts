@@ -4,6 +4,7 @@ import {
   createToolInputDisplay,
   describeToolInput,
   summarizeToolInput,
+  toolFilePath,
   truncateToolDetail
 } from './native-chat-tool-summary'
 
@@ -77,5 +78,37 @@ describe('describeToolInput', () => {
       "apply_patch <<'EOF' *** Begin Patch *** Add File: a.md +x *** End Patch EOF"
     )
     expect(createToolInputDisplay(heredoc).filePath).toBeNull()
+  })
+})
+
+describe('toolFilePath', () => {
+  it('supports legacy capitalized Antigravity path keys', () => {
+    expect(toolFilePath({ Path: '/repo/MEMORY.md' })).toBe('/repo/MEMORY.md')
+    expect(toolFilePath({ AbsolutePath: '/repo/shots/ui.png' })).toBe('/repo/shots/ui.png')
+    expect(toolFilePath({ TargetFile: '/repo/notes.txt' })).toBe('/repo/notes.txt')
+    expect(createToolInputDisplay({ Path: '/repo/MEMORY.md' })).toMatchObject({
+      label: '/repo/MEMORY.md',
+      filePath: '/repo/MEMORY.md'
+    })
+  })
+
+  it('prefers canonical lowercase keys over legacy capitalized keys', () => {
+    expect(
+      toolFilePath({
+        file_path: '/repo/canonical.ts',
+        Path: '/repo/legacy.ts',
+        AbsolutePath: '/repo/abs.ts',
+        TargetFile: '/repo/target.ts'
+      })
+    ).toBe('/repo/canonical.ts')
+    expect(toolFilePath({ path: '/repo/dir-file.ts', Path: '/repo/legacy.ts' })).toBe(
+      '/repo/dir-file.ts'
+    )
+  })
+
+  it('suppresses Path on legacy search inputs carrying Query or Pattern', () => {
+    expect(toolFilePath({ Path: '/repo/src', Query: 'TODO' })).toBeNull()
+    expect(toolFilePath({ Path: '/repo/src', Pattern: '*.ts' })).toBeNull()
+    expect(toolFilePath({ path: '/repo/src', Query: 'TODO' })).toBeNull()
   })
 })

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { NativeChatToolFilePreviewProvider } from '../../tools/previews/NativeChatToolFilePreviewProvider'
 import {
   NativeChatFileOpenContext,
   NativeChatLinkClickContext
@@ -15,7 +16,9 @@ export function NativeChatLinkProviders({
 }): React.JSX.Element {
   return (
     <NativeChatLinkClickContext value={links.onLinkClick}>
-      <NativeChatFileOpenContext value={links.openFile}>{children}</NativeChatFileOpenContext>
+      <NativeChatFileOpenContext value={links.openFile}>
+        <NativeChatToolFilePreviewProvider>{children}</NativeChatToolFilePreviewProvider>
+      </NativeChatFileOpenContext>
     </NativeChatLinkClickContext>
   )
 }

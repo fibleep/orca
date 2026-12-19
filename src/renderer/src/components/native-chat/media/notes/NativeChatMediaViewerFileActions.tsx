@@ -24,30 +24,32 @@ export function nativeChatOpenInEditorLabel(t: Translate, noteCount: number): st
 export function NativeChatMediaViewerFileActions({
   title,
   src,
+  isVideo = false,
   onOpenInEditor,
   noteCount = 0
 }: {
   title: string
   src: string | null
+  isVideo?: boolean
   onOpenInEditor?: () => void
   /** Notes in the viewer: Open in editor adds them to the message first, as Close does. */
   noteCount?: number
 }): React.JSX.Element {
   const t = useTranslate()
-  if (onOpenInEditor) {
-    const label = nativeChatOpenInEditorLabel(t, noteCount)
-    return (
-      <Button
-        type="button"
-        onClick={onOpenInEditor}
-        aria-label={label}
-        title={label}
-        variant="media-dock-ghost"
-        size="icon-toolbar"
-      >
-        <ExternalLink className="size-3.5" />
-      </Button>
-    )
+  const openInEditorButton = onOpenInEditor ? (
+    <Button
+      type="button"
+      onClick={onOpenInEditor}
+      aria-label={nativeChatOpenInEditorLabel(t, noteCount)}
+      title={nativeChatOpenInEditorLabel(t, noteCount)}
+      variant="media-dock-ghost"
+      size="icon-toolbar"
+    >
+      <ExternalLink className="size-3.5" />
+    </Button>
+  ) : null
+  if (isVideo && openInEditorButton) {
+    return openInEditorButton
   }
   const copy = async (): Promise<void> => {
     if (!src) {
@@ -100,6 +102,7 @@ export function NativeChatMediaViewerFileActions({
           <Download className="size-3.5" />
         </a>
       </Button>
+      {openInEditorButton}
     </>
   )
 }

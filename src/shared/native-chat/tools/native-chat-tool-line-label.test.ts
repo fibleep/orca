@@ -233,6 +233,87 @@ describe('Antigravity file reads', () => {
       { type: 'image-ref', path: '/repo/shots/after.png' }
     ])
   })
+
+  it('surfaces completed raster image writes and deduplicates reads and writes of the same path', () => {
+    const blocks: NativeChatToolCallBlock[] = [
+      {
+        type: 'tool-call',
+        callId: 'write-1',
+        name: 'write_file',
+        input: { Path: '/repo/shots/generated.png' },
+        state: 'completed'
+      },
+      {
+        type: 'tool-call',
+        callId: 'write-2',
+        name: 'write_to_file',
+        input: { TargetFile: '/repo/shots/saved.webp' },
+        state: 'completed'
+      },
+      {
+        type: 'tool-call',
+        callId: 'write-3',
+        name: 'Write',
+        input: { file_path: '/repo/shots/generated.png' },
+        state: 'completed'
+      },
+      {
+        type: 'tool-call',
+        callId: 'read-1',
+        name: 'read_file',
+        input: { file_path: '/repo/shots/generated.png' },
+        state: 'completed'
+      },
+      {
+        type: 'tool-call',
+        callId: 'write-running',
+        name: 'write_file',
+        input: { file_path: '/repo/shots/pending.png' },
+        state: 'running'
+      },
+      {
+        type: 'tool-call',
+        callId: 'write-failed',
+        name: 'write_file',
+        input: { file_path: '/repo/shots/failed.png' },
+        state: 'failed'
+      },
+      {
+        type: 'tool-call',
+        callId: 'write-svg',
+        name: 'write_file',
+        input: { file_path: '/repo/shots/diagram.svg' },
+        state: 'completed'
+      },
+      {
+        type: 'tool-call',
+        callId: 'write-rel',
+        name: 'write_file',
+        input: { file_path: 'shots/relative.png' },
+        state: 'completed'
+      }
+    ]
+    expect(nativeChatToolRunViewedImages(blocks)).toEqual([
+      { type: 'image-ref', path: '/repo/shots/generated.png' },
+      { type: 'image-ref', path: '/repo/shots/saved.webp' }
+    ])
+  })
+
+  it('does not duplicate outputImagePaths on a completed raster image write', () => {
+    const blocks: NativeChatToolCallBlock[] = [
+      {
+        type: 'tool-call',
+        callId: 'write-with-output',
+        name: 'write_file',
+        input: { file_path: '/repo/shots/rendered.png' },
+        state: 'completed',
+        outputImagePaths: ['/tmp/stored-copy.png']
+      }
+    ]
+    expect(nativeChatToolRunViewedImages(blocks)).toEqual([
+      { type: 'image-ref', path: '/repo/shots/rendered.png' }
+    ])
+  })
 })
 
 describe('command rows', () => {
