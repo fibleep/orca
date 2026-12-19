@@ -228,6 +228,78 @@ describe('NativeChatToolFileTarget hover previews', () => {
     expect(screen.getByText('Preview unavailable')).toBeTruthy()
     expect(screen.queryByText('Click to preview')).toBeNull()
   })
+
+  it('keeps the hover card open when pointer leaves trigger toward card content and closes after leaving card', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    READ_FILE_CHUNK.mockResolvedValue(makeChunkReply('line 1'))
+    const link = renderTarget('/repo/MEMORY.md', 'MEMORY.md')
+
+    fireEvent.pointerEnter(link, { pointerType: 'mouse', buttons: 0 })
+    await advanceHoverDelay(360)
+    await flushMicrotasks()
+    expect(document.querySelector('[data-slot="hover-card-content"]')).not.toBeNull()
+
+    fireEvent.pointerLeave(link, { pointerType: 'mouse' })
+    await advanceHoverDelay(50)
+    const content = document.querySelector('[data-slot="hover-card-content"]')
+    expect(content).not.toBeNull()
+    if (!content) {
+      throw new Error('Expected hover card content to stay open after pointerLeave')
+    }
+
+    fireEvent.pointerEnter(content, { pointerType: 'mouse' })
+    await advanceHoverDelay(200)
+    expect(document.querySelector('[data-slot="hover-card-content"]')).not.toBeNull()
+    expect(screen.getByText('line 1')).toBeTruthy()
+
+    fireEvent.pointerLeave(content, { pointerType: 'mouse' })
+    await advanceHoverDelay(150)
+    expect(document.querySelector('[data-slot="hover-card-content"]')).toBeNull()
+  })
+
+  it('revalidates stale hover previews after the 10s cache TTL while showing cached content', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    let resolveRevalidate: ((value: unknown) => void) | undefined
+    READ_FILE_CHUNK.mockResolvedValueOnce(makeChunkReply('version 1')).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRevalidate = resolve
+        })
+    )
+    const link = renderTarget('/repo/MEMORY.md', 'MEMORY.md')
+
+    fireEvent.pointerEnter(link, { pointerType: 'mouse', buttons: 0 })
+    await advanceHoverDelay(360)
+    await flushMicrotasks()
+    expect(READ_FILE_CHUNK).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('version 1')).toBeTruthy()
+
+    fireEvent.pointerLeave(link, { pointerType: 'mouse' })
+    await advanceHoverDelay(150)
+    expect(document.querySelector('[data-slot="hover-card-content"]')).toBeNull()
+
+    await advanceHoverDelay(5_000)
+    fireEvent.pointerEnter(link, { pointerType: 'mouse', buttons: 0 })
+    await advanceHoverDelay(360)
+    await flushMicrotasks()
+    expect(READ_FILE_CHUNK).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('version 1')).toBeTruthy()
+
+    fireEvent.pointerLeave(link, { pointerType: 'mouse' })
+    await advanceHoverDelay(150)
+    await advanceHoverDelay(11_000)
+
+    fireEvent.pointerEnter(link, { pointerType: 'mouse', buttons: 0 })
+    await advanceHoverDelay(360)
+    await flushMicrotasks()
+    expect(READ_FILE_CHUNK).toHaveBeenCalledTimes(2)
+    expect(screen.getByText('version 1')).toBeTruthy()
+
+    resolveRevalidate?.(makeChunkReply('version 2'))
+    await flushMicrotasks()
+    expect(screen.getByText('version 2')).toBeTruthy()
+    expect(screen.queryByText('version 1')).toBeNull()
+  })
 })
 
 describe('NativeChatToolFileTarget click-to-modal and guards', () => {

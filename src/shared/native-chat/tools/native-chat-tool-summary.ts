@@ -8,6 +8,7 @@ import { isToolCallBlock, type NativeChatBlock } from '../native-chat-types'
 import { beginPatchFirstPath } from './native-chat-begin-patch'
 import * as textSlice from '../../text/surrogate-safe-text-slice'
 import { formatToolInputPreview } from './native-chat-tool-input-preview'
+import { toolInputRecordFilePath } from './native-chat-tool-file-path'
 
 export { formatToolInputPreview }
 
@@ -129,30 +130,7 @@ function normalizedToolFilePath(input: unknown): string | null {
     // Copilot sends apply_patch's whole envelope as a bare string; name the file it edits.
     return typeof input === 'string' ? beginPatchFirstPath(input) : null
   }
-  // Search path is usually a scan root. Suppress file links, accepting lost file-scoped links over dead folder links on most searches.
-  const isSearch = isSearchToolInput(input)
-  const path =
-    input.file_path ??
-    input.filePath ??
-    (isSearch ? undefined : input.path) ??
-    input.notebook_path ??
-    input.AbsolutePath ??
-    input.TargetFile ??
-    (isSearch ? undefined : input.Path) ??
-    firstPatchChangePath(input)
-  return typeof path === 'string' && path.length > 0 ? path : null
-}
-
-function firstPatchChangePath(value: Record<string, unknown>): unknown {
-  if (!Array.isArray(value.changes)) {
-    return undefined
-  }
-  for (const change of value.changes) {
-    if (typeof change === 'object' && change !== null && typeof change.path === 'string') {
-      return change.path
-    }
-  }
-  return undefined
+  return toolInputRecordFilePath(input)
 }
 
 export function briefToolArg(input: unknown): string {
@@ -201,15 +179,6 @@ export function normalizeToolInput(input: unknown): unknown {
   } catch {
     return input
   }
-}
-
-function isSearchToolInput(value: Record<string, unknown>): boolean {
-  return (
-    summarizePrimaryToolArg(value.query) !== null ||
-    summarizePrimaryToolArg(value.pattern) !== null ||
-    summarizePrimaryToolArg(value.Query) !== null ||
-    summarizePrimaryToolArg(value.Pattern) !== null
-  )
 }
 
 /** Skip blank keys so later populated arguments remain eligible labels. */

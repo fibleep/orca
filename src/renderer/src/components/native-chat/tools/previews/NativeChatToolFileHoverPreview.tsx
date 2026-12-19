@@ -171,9 +171,6 @@ function FileHoverPreview({
     readCachedToolFileHoverPreview(cacheKey)
   )
   useEffect(() => {
-    if (preview !== null) {
-      return
-    }
     const controller = new AbortController()
     void loadToolFileHoverPreview(cacheKey, runtimeContext, absolutePath, controller.signal).then(
       (result) => {
@@ -190,7 +187,7 @@ function FileHoverPreview({
     return () => {
       controller.abort()
     }
-  }, [absolutePath, cacheKey, preview, runtimeContext])
+  }, [absolutePath, cacheKey, runtimeContext])
 
   const name = basename(path) || path
   const size = preview && preview.kind !== 'error' ? preview.size : undefined

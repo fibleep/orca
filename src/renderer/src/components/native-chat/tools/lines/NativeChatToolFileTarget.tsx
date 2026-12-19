@@ -169,7 +169,7 @@ function DeferredToolFileHoverCard({
         }
       }
     },
-    onPointerLeave: dismiss,
+    onPointerLeave: cancelPendingOpen,
     onPointerDown: dismiss,
     onContextMenu: dismiss,
     onFocus: (event: React.FocusEvent) => {
@@ -182,7 +182,7 @@ function DeferredToolFileHoverCard({
         scheduleOpen()
       }
     },
-    onBlur: dismiss
+    onBlur: cancelPendingOpen
   }
 
   return (
