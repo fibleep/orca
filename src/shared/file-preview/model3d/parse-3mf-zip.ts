@@ -3,7 +3,7 @@ import { Unzip, UnzipInflate, UnzipPassThrough } from 'fflate'
 export const MAX_3MF_MODEL_XML_BYTES = 32 * 1024 * 1024
 export const MAX_3MF_MODEL_ENTRIES = 64
 
-const ZIP_STREAM_CHUNK_BYTES = 64 * 1024
+const ZIP_STREAM_CHUNK_BYTES = 16 * 1024
 const ZIP_LOCAL_HEADER_MAGIC = 0x04034b50
 
 export type Extract3mfLimits = {
@@ -105,13 +105,63 @@ function isTagBoundary(char: string | undefined): boolean {
   return char === undefined || char === '>' || char === '/' || /\s/.test(char)
 }
 
+function isAttrNameChar(code: number): boolean {
+  return (
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    (code >= 48 && code <= 57) ||
+    code === 95 ||
+    code === 58 ||
+    code === 45
+  )
+}
+
+function isSpaceChar(code: number): boolean {
+  return code === 32 || code === 9 || code === 10 || code === 13
+}
+
+/** Single-pass O(n) attribute scanner so long unquoted runs cannot backtrack. */
 export function parseTagAttrs(attrs: string): Map<string, string> {
   const map = new Map<string, string>()
-  const pattern = /([a-zA-Z0-9_:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g
-  let match: RegExpExecArray | null = pattern.exec(attrs)
-  while (match !== null) {
-    map.set(match[1].toLowerCase(), match[2] ?? match[3] ?? '')
-    match = pattern.exec(attrs)
+  const len = attrs.length
+  let i = 0
+  while (i < len) {
+    while (i < len && isSpaceChar(attrs.charCodeAt(i))) {
+      i += 1
+    }
+    const nameStart = i
+    while (i < len && isAttrNameChar(attrs.charCodeAt(i))) {
+      i += 1
+    }
+    if (i === nameStart) {
+      i += 1
+      continue
+    }
+    const nameEnd = i
+    while (i < len && isSpaceChar(attrs.charCodeAt(i))) {
+      i += 1
+    }
+    if (i >= len || attrs.charCodeAt(i) !== 61) {
+      continue
+    }
+    i += 1
+    while (i < len && isSpaceChar(attrs.charCodeAt(i))) {
+      i += 1
+    }
+    if (i >= len) {
+      break
+    }
+    const quote = attrs[i]
+    if (quote !== '"' && quote !== "'") {
+      continue
+    }
+    const valueStart = i + 1
+    const valueEnd = attrs.indexOf(quote, valueStart)
+    if (valueEnd === -1) {
+      break
+    }
+    map.set(attrs.slice(nameStart, nameEnd).toLowerCase(), attrs.slice(valueStart, valueEnd))
+    i = valueEnd + 1
   }
   return map
 }

@@ -4,6 +4,7 @@ import { filePreviewForPath } from '../file-preview-kind'
 import { nativeChatAttachmentPreviewKind } from '../../native-chat/attachments/native-chat-attachment-preview-kind'
 import { model3dFormatForPath } from './model3d-types'
 import { parse3mf } from './parse-3mf'
+import { parseTagAttrs } from './parse-3mf-zip'
 import { parseModel3d } from './parse-model3d'
 
 function makeBinaryStl(headerText: string, maxX = 100): Uint8Array {
@@ -217,6 +218,23 @@ describe('parseModel3d', () => {
     const largeXml = `<model><resources>${'<!-- padding -->'.repeat(80)}</resources></model>`
     const bombZip = zipSync({ '3D/3dmodel.model': encoder.encode(largeXml) })
     expect(() => parse3mf(bombZip, { maxBytes: 256 })).toThrow(/budget/i)
+  })
+
+  it('scans long unquoted 3MF attribute runs in linear time without ReDoS', () => {
+    const encoder = new TextEncoder()
+    const run = 'a'.repeat(50_000)
+    const modelZip = zipSync({
+      '3D/3dmodel.model': encoder.encode(`<model ${run}><resources/></model>`)
+    })
+    const parseStart = performance.now()
+    expect(() => parse3mf(modelZip)).toThrow()
+    expect(performance.now() - parseStart).toBeLessThan(50)
+
+    const attrStart = performance.now()
+    const attrs = parseTagAttrs(`${run} unit='centimeter' p:path="/3D/a.model"`)
+    expect(performance.now() - attrStart).toBeLessThan(50)
+    expect(attrs.get('unit')).toBe('centimeter')
+    expect(attrs.get('p:path')).toBe('/3D/a.model')
   })
 
   it('blocks exponential DAG bombs in both 3MF and GLB', () => {
