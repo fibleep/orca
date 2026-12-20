@@ -35,6 +35,7 @@ export type NativeChatAttachmentPreviewMenuAction = {
 export type NativeChatAttachmentPreviewMenu = {
   hasMenu: boolean
   getActions: () => NativeChatAttachmentPreviewMenuAction[]
+  openInOrcaBrowser?: () => void
 }
 
 function buildPreviewMenuActions({
@@ -43,6 +44,7 @@ function buildPreviewMenuActions({
   target,
   fileLinkContext,
   canEditInApp,
+  browserActionPromoted,
   t,
   onOpened
 }: {
@@ -51,6 +53,7 @@ function buildPreviewMenuActions({
   target: NativeChatResolvedFileLink
   fileLinkContext: NativeChatFileLinkContext
   canEditInApp: boolean
+  browserActionPromoted: boolean
   t: Translate
   onOpened: () => void
 }): NativeChatAttachmentPreviewMenuAction[] {
@@ -81,7 +84,7 @@ function buildPreviewMenuActions({
         'Open in system browser'
       )
       for (const entry of [linkActions.primary, linkActions.alternate]) {
-        if (!entry) {
+        if (!entry || (!entry.external && browserActionPromoted)) {
           continue
         }
         actions.push({
@@ -95,14 +98,16 @@ function buildPreviewMenuActions({
       }
     } else {
       // Remote HTML keeps nativeChatLinkActions' own labels and order as returned.
-      actions.push({
-        id: 'orca-browser',
-        label: linkActions.primary.label,
-        onSelect: () => {
-          void linkActions.primary.run()
-          onOpened()
-        }
-      })
+      if (!browserActionPromoted) {
+        actions.push({
+          id: 'orca-browser',
+          label: linkActions.primary.label,
+          onSelect: () => {
+            void linkActions.primary.run()
+            onOpened()
+          }
+        })
+      }
       if (linkActions.alternate) {
         const alternate = linkActions.alternate
         actions.push({
@@ -151,6 +156,7 @@ export function useNativeChatAttachmentPreviewActions({
   isClientFile = false,
   canEditInApp = true,
   editorActionPromoted = false,
+  browserActionPromoted = false,
   target,
   runtimeContext,
   onOpened
@@ -161,6 +167,8 @@ export function useNativeChatAttachmentPreviewActions({
   canEditInApp?: boolean
   /** True when "Open in editor" is already rendered directly in the modal header. */
   editorActionPromoted?: boolean
+  /** True when "Open in Orca browser" is already rendered directly in the modal header. */
+  browserActionPromoted?: boolean
   target: RuntimeClientTarget | null
   runtimeContext?: RuntimeFileOperationArgs | null
   onOpened: () => void
@@ -198,9 +206,48 @@ export function useNativeChatAttachmentPreviewActions({
     [fileLinkContext, href, isClientFile, isUnsavedPaste, path]
   )
 
+  const isHtml = isHtmlFilePath(path)
   const canEditInMenu = canEditInApp && !editorActionPromoted
+  const canShowSystemBrowserInMenu = useMemo(() => {
+    if (!isHtml || !fileLinkContext) {
+      return false
+    }
+    const fileContext = getTerminalFileContext(
+      fileLinkContext.worktreeId,
+      fileLinkContext.worktreePath,
+      fileLinkContext.runtimeEnvironmentId
+    )
+    return shouldOpenTerminalFileWithSystemDefault(fileContext)
+  }, [fileLinkContext, isHtml])
   const hasMenu =
-    Boolean(resolvedTarget) && Boolean(effectiveTarget) && (canEditInMenu || isHtmlFilePath(path))
+    Boolean(resolvedTarget) &&
+    Boolean(effectiveTarget) &&
+    (canEditInMenu || (isHtml && (!browserActionPromoted || canShowSystemBrowserInMenu)))
+
+  const openInOrcaBrowser = useMemo(
+    () =>
+      isHtml && resolvedTarget && effectiveTarget && fileLinkContext
+        ? () => {
+            if (fileOpen) {
+              fileOpen.open(href, { destination: 'orca-browser' })
+              onOpened()
+              return
+            }
+            const browserAction = buildPreviewMenuActions({
+              path,
+              href,
+              target: resolvedTarget,
+              fileLinkContext,
+              canEditInApp: false,
+              browserActionPromoted: false,
+              t,
+              onOpened
+            }).find((action) => action.id === 'orca-browser')
+            browserAction?.onSelect()
+          }
+        : undefined,
+    [effectiveTarget, fileLinkContext, fileOpen, href, isHtml, onOpened, path, resolvedTarget, t]
+  )
 
   const getActions = useCallback(
     () =>
@@ -211,12 +258,23 @@ export function useNativeChatAttachmentPreviewActions({
             target: resolvedTarget,
             fileLinkContext,
             canEditInApp: canEditInMenu,
+            browserActionPromoted,
             t,
             onOpened
           })
         : [],
-    [canEditInMenu, fileLinkContext, hasMenu, href, onOpened, path, resolvedTarget, t]
+    [
+      browserActionPromoted,
+      canEditInMenu,
+      fileLinkContext,
+      hasMenu,
+      href,
+      onOpened,
+      path,
+      resolvedTarget,
+      t
+    ]
   )
 
-  return { hasMenu, getActions }
+  return { hasMenu, getActions, openInOrcaBrowser }
 }

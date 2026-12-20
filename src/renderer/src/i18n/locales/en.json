@@ -25511,8 +25511,21 @@
         "directory": "Directory",
         "clickToPreview": "Click to preview",
         "fileUnavailable": "Unable to preview this file. It may have been moved, deleted, or lives outside this workspace.",
-        "directoryNotPreviewable": "Directories cannot be previewed as files."
-      }
+        "directoryNotPreviewable": "Directories cannot be previewed as files.",
+        "clickToInspect3d": "Click to inspect 3D model"
+      },
+      "model3d": {
+        "parseFailed": "Couldn't parse this 3D model.",
+        "triangles": "triangles",
+        "wireframe": "Wireframe",
+        "gridAxes": "Grid and axes",
+        "resetView": "Reset view",
+        "canvasLabel": "Interactive 3D model viewer",
+        "fitsA1Bed": "Fits A1 bed",
+        "exceedsA1Bed": "Exceeds 256 mm A1 bed"
+      },
+      "htmlViewSource": "Source",
+      "htmlPreviewTooLarge": "This HTML file is too large to render inline."
     },
     "tab": {
       "bar": {

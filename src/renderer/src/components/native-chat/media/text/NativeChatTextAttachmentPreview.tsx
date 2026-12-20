@@ -1,12 +1,18 @@
 import { useMemo, useRef, useState, useEffect, useCallback } from 'react'
+import { isHtmlFilePath } from '@/components/terminal-pane/links/files/local-html-file-destinations'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
+import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { NativeChatHighlightedCode } from '../../markdown/code/NativeChatHighlightedCode'
+import { NativeChatHtmlFilePreview } from '../files/NativeChatHtmlFilePreview'
 import { saveNativeChatAttachment } from '../files/native-chat-attachment-save'
 import { NativeChatAttachmentPreviewHeader } from '../files/NativeChatAttachmentPreviewHeader'
 import { useNativeChatAttachmentPreviewActions } from '../files/use-native-chat-attachment-preview-actions'
 import { useTranslate, type Translate } from '@/i18n/use-translate'
 import { useUiLanguageRevision } from '@/i18n/use-ui-language-revision'
 import { copyClipboardText } from '@/lib/clipboard/copy-clipboard-text'
+import { cn } from '@/lib/class-names'
 import type { RuntimeFileOperationArgs } from '@/runtime/files/runtime-file-client-types'
 import type { RuntimeClientTarget } from '../../../../../../shared/remote-runtime/host-catalog/runtime-client-target'
 import { createAttachmentTextPreviewHook } from '../../../../../../shared/attachment-text/use-attachment-text-preview'
@@ -19,6 +25,8 @@ import { AttachmentTextScrollView } from './AttachmentTextScrollView'
 import { formatAttachmentPreviewError } from './native-chat-text-attachment-error'
 import { createChatAttachmentReader } from './native-chat-text-attachment-read'
 import { chatTextAttachmentName } from '../../../../../../shared/native-chat/attachments/native-chat-text-attachment-references'
+
+const HTML_HIGHLIGHT_MAX_CHARS = 256_000
 
 const useAttachmentTextPreview = createAttachmentTextPreviewHook({
   useState,
@@ -160,11 +168,48 @@ export function NativeChatTextAttachmentPreview({
     })
 
   const copyTooLarge = (source.size ?? 0) > ATTACHMENT_TEXT_COPY_MAX_BYTES
+  const isHtml = text === undefined && isHtmlFilePath(path)
+  const [htmlViewState, setHtmlViewState] = useState<{
+    path: string
+    mode: 'preview' | 'source'
+  }>({ path, mode: 'preview' })
+  const htmlMode = htmlViewState.path === path ? htmlViewState.mode : 'preview'
+  const [htmlDoc, setHtmlDoc] = useState<{
+    path: string
+    revision: number
+    content: string
+  } | null>(null)
+  const htmlContent =
+    isHtml && htmlDoc && htmlDoc.path === path && htmlDoc.revision === revision
+      ? htmlDoc.content
+      : null
+
+  useEffect(() => {
+    if (!isHtml || source.size === null || error || copyTooLarge) {
+      return
+    }
+    let cancelled = false
+    void source.copyText().then(
+      (content) => {
+        if (!cancelled && !source.disposed) {
+          setHtmlDoc({ path, revision, content })
+        }
+      },
+      () => {
+        // Keep paged source fallback available if reading the full HTML text fails.
+      }
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [copyTooLarge, error, isHtml, path, revision, source])
+
   const menu = useNativeChatAttachmentPreviewActions({
     path,
     isUnsavedPaste: text !== undefined,
     isClientFile: Boolean(stagedScope),
     editorActionPromoted: Boolean(onOpenInEditor),
+    browserActionPromoted: isHtml,
     target,
     runtimeContext,
     onOpened: close
@@ -198,6 +243,29 @@ export function NativeChatTextAttachmentPreview({
         <NativeChatAttachmentPreviewHeader
           filePath={text !== undefined ? 'pasted.txt' : path}
           title={name}
+          viewControls={
+            isHtml ? (
+              <ToggleGroup
+                type="single"
+                variant="segmented-pill"
+                spacing={0.5}
+                value={htmlMode}
+                onValueChange={(value) => {
+                  if (value === 'preview' || value === 'source') {
+                    setHtmlViewState({ path, mode: value })
+                  }
+                }}
+                aria-label={t('components.native-chat.htmlView', 'HTML view')}
+              >
+                <ToggleGroupItem value="preview">
+                  {t('components.native-chat.htmlViewPreview', 'Preview')}
+                </ToggleGroupItem>
+                <ToggleGroupItem value="source">
+                  {t('components.native-chat.htmlViewSource', 'Source')}
+                </ToggleGroupItem>
+              </ToggleGroup>
+            ) : undefined
+          }
           copy={{
             onCopy: () => void run('copy'),
             disabled: busy || source.size === null || copyTooLarge,
@@ -209,6 +277,7 @@ export function NativeChatTextAttachmentPreview({
             disabled: busy || source.size === null,
             saving: busy && busyAction === 'save'
           }}
+          onOpenInOrcaBrowser={isHtml ? menu.openInOrcaBrowser : undefined}
           onOpenInEditor={
             onOpenInEditor
               ? () => {
@@ -232,8 +301,43 @@ export function NativeChatTextAttachmentPreview({
             )}
           </div>
         ) : null}
-        <div className="flex min-h-0 flex-1 flex-col bg-editor-surface pt-2">
-          <AttachmentTextScrollView source={source} revision={revision} demand={demand} />
+        <div
+          className={cn(
+            'flex min-h-0 flex-1 flex-col bg-editor-surface',
+            !(isHtml && htmlMode === 'preview') && 'pt-2'
+          )}
+        >
+          {isHtml && htmlMode === 'preview' ? (
+            copyTooLarge ? (
+              <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted-foreground">
+                <p>
+                  {t(
+                    'components.native-chat.htmlPreviewTooLarge',
+                    'This HTML file is too large to render inline.'
+                  )}
+                </p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setHtmlViewState({ path, mode: 'source' })}
+                >
+                  {t('components.native-chat.htmlViewSource', 'Source')}
+                </Button>
+              </div>
+            ) : error ? null : htmlContent === null ? (
+              <div className="flex flex-1 items-center justify-center">
+                <LoadingSpinner className="size-5" />
+              </div>
+            ) : (
+              <NativeChatHtmlFilePreview html={htmlContent} title={name} />
+            )
+          ) : isHtml && htmlContent !== null && htmlContent.length <= HTML_HIGHLIGHT_MAX_CHARS ? (
+            <pre className="min-h-0 flex-1 overflow-auto px-4 pb-4 font-mono text-xs leading-5 text-foreground scrollbar-sleek">
+              <NativeChatHighlightedCode code={htmlContent} language="html" />
+            </pre>
+          ) : (
+            <AttachmentTextScrollView source={source} revision={revision} demand={demand} />
+          )}
         </div>
       </DialogContent>
     </Dialog>

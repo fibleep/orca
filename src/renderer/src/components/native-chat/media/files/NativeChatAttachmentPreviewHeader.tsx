@@ -114,15 +114,19 @@ function HeaderIconButton({
 export function NativeChatAttachmentPreviewHeader({
   filePath,
   title,
+  viewControls,
   copy,
   save,
+  onOpenInOrcaBrowser,
   onOpenInEditor,
   menu
 }: {
   filePath: string
   title: string
+  viewControls?: ReactNode
   copy?: NativeChatAttachmentPreviewCopyAction
   save: NativeChatAttachmentPreviewSaveAction
+  onOpenInOrcaBrowser?: () => void
   onOpenInEditor?: () => void
   menu?: NativeChatAttachmentPreviewMenu
 }): React.JSX.Element {
@@ -142,6 +146,10 @@ export function NativeChatAttachmentPreviewHeader({
       ? t('components.native-chat.copyMessage.copied', 'Copied')
       : copyName
   const saveLabel = t('components.native-chat.textAttachmentPreview.saveFile', 'Save file')
+  const openInOrcaBrowserLabel = t(
+    'components.native-chat.textAttachmentPreview.openInOrcaBrowser',
+    'Open in Orca browser'
+  )
   const openInEditorLabel = t(
     'components.native-chat.textAttachmentPreview.openInEditor',
     'Open in editor'
@@ -161,6 +169,13 @@ export function NativeChatAttachmentPreviewHeader({
         </DialogTitle>
       </div>
       <div className="flex shrink-0 items-center gap-0.5">
+        {viewControls ? <div className="mr-1.5 flex items-center">{viewControls}</div> : null}
+        {onOpenInOrcaBrowser ? (
+          <Button type="button" variant="ghost-muted" size="toolbar" onClick={onOpenInOrcaBrowser}>
+            <Globe className="size-3.5" />
+            <span>{openInOrcaBrowserLabel}</span>
+          </Button>
+        ) : null}
         {onOpenInEditor ? (
           <Button type="button" variant="ghost-muted" size="toolbar" onClick={onOpenInEditor}>
             <FileCode2 className="size-3.5" />
