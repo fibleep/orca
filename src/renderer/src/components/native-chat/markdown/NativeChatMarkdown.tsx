@@ -45,6 +45,7 @@ import { isBoldOnlyParagraph } from './native-chat-bold-paragraph'
 import { remarkNativeChatListItemNumbers } from './native-chat-markdown-list-item-numbers'
 import { createNativeChatItemLinkExtension } from './native-chat-markdown-item-links'
 import { NativeChatLinkPeek } from '../links/previews/NativeChatLinkPeek'
+import { useNativeChatMarkdownFileLinkClick } from '../links/actions/use-native-chat-markdown-file-click'
 import {
   createNativeChatMentionExtension,
   NativeChatMentionEveryoneContext,
@@ -345,6 +346,7 @@ export function NativeChatMarkdown({
   ...props
 }: NativeChatMarkdownProps): React.JSX.Element {
   const onLinkClick = useNativeChatLinkClick()
+  const effectiveLinkClick = useNativeChatMarkdownFileLinkClick(onLinkClick)
   const wordFadeArmed = useWordFadeArmed(fadeFrom !== undefined && fadeAnimates)
   const visualExtension = useNativeChatVisualMarkdownExtension(visualMessageId)
   const mentionNames = withBoundBotMentions(useContext(NativeChatMentionNamesContext), content)
@@ -356,7 +358,7 @@ export function NativeChatMarkdown({
     () =>
       createNativeChatImageExtension(
         visualExtension,
-        onLinkClick,
+        effectiveLinkClick,
         mentionNames,
         everyone,
         slackMentions,
@@ -365,9 +367,9 @@ export function NativeChatMarkdown({
         variant === 'document'
       ),
     [
+      effectiveLinkClick,
       everyone,
       mentionNames,
-      onLinkClick,
       renderImages,
       slackMentions,
       slackPeople,
@@ -401,7 +403,7 @@ export function NativeChatMarkdown({
           linkQualifiedGitHubReferences={
             variant === 'document' && githubRepo?.linkQualifiedGitHubReferences
           }
-          onLinkClick={onLinkClick}
+          onLinkClick={effectiveLinkClick}
           allowFileUriLinks={onLinkClick !== undefined}
           content={
             visualExtension && streaming

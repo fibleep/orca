@@ -5,6 +5,8 @@ import { useTranslate } from '@/i18n/use-translate'
 import { PreviewLink, PreviewLinkBinding, type PreviewAnchor } from './PreviewLink'
 import { NativeChatGitHubPeekBody, githubPeekTarget } from './NativeChatGitHubLinkPeek'
 import { NativeChatWebPeekBody } from './NativeChatWebLinkPeek'
+import { NativeChatToolFileHoverPreview } from '../../tools/previews/NativeChatToolFileHoverPreview'
+import { useNativeChatFileLinkPeek } from './use-native-chat-file-link-peek'
 import { NativeChatLinkPeekContext } from './native-chat-link-peek-context'
 import { previewableWebUrl } from './native-chat-web-link-preview'
 import { CARD_OFFSET, sideWithRoom, WINDOW_MARGIN, type PeekSide } from './link-peek-side'
@@ -46,8 +48,9 @@ export function NativeChatLinkPeek({
   children: ReactNode
 }): ReactNode {
   const imageFile = useNativeChatImageLinkFile(imageShown ? undefined : href)
+  const filePeek = useNativeChatFileLinkPeek(href)
   const peek = useContext(NativeChatLinkPeekContext)
-  const body = useMemo(() => {
+  const linkBody = useMemo(() => {
     const { webPreviews } = peek
     const webUrl = webPreviews ? previewableWebUrl(href) : null
     const webBody = webUrl ? (
@@ -74,11 +77,29 @@ export function NativeChatLinkPeek({
     }
     return webBody
   }, [githubFailedFallback, githubFallback, href, peek])
+  const isFileCard = !linkBody && !imageFile && filePeek !== null
+  const body =
+    linkBody ??
+    (isFileCard && filePeek ? (
+      <NativeChatToolFileHoverPreview
+        key={`${filePeek.runtimeContext.worktreeId ?? ''}:${filePeek.absolutePath}`}
+        path={filePeek.path}
+        absolutePath={filePeek.absolutePath}
+        runtimeContext={filePeek.runtimeContext}
+        sessionId={filePeek.sessionId}
+      />
+    ) : null)
   if (!body && !imageFile) {
     return children
   }
   return (
-    <LinkPeekCard body={body} imageFile={imageFile} side={side} retryKey={retryKey}>
+    <LinkPeekCard
+      body={body}
+      imageFile={imageFile}
+      isFileCard={isFileCard}
+      side={side}
+      retryKey={retryKey}
+    >
       {children}
     </LinkPeekCard>
   )
@@ -87,12 +108,14 @@ export function NativeChatLinkPeek({
 function LinkPeekCard({
   body,
   imageFile,
+  isFileCard,
   side,
   retryKey,
   children
 }: {
   body: ReactNode
   imageFile: NativeChatImageLinkFile | null
+  isFileCard: boolean
   side: 'top' | 'bottom' | 'left'
   retryKey: string | undefined
   children: ReactNode
@@ -297,6 +320,7 @@ function LinkPeekCard({
             collisionPadding={WINDOW_MARGIN}
             className={cn(
               'flex max-h-(--radix-hover-card-content-available-height) w-96 max-w-[calc(100vw-1rem)] flex-col',
+              isFileCard && 'w-80',
               imageFile && 'w-fit max-w-[min(24rem,calc(100vw-1rem))]'
             )}
           >
