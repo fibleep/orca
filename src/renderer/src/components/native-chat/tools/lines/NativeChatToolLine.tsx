@@ -53,34 +53,25 @@ function ToolLineDetail({
     : isToolResultBlock(block)
       ? diffFromText(block.output)
       : null
-  const isJsonMcpArgs =
-    mcpArgumentsDetail !== null &&
-    (mcpArgumentsDetail.startsWith('{') || mcpArgumentsDetail.startsWith('['))
+  const detailCode = !diff ? (fullCommand ?? mcpArgumentsDetail) : null
+  const detailLanguage = fullCommand
+    ? commandLanguage
+    : detailCode !== null && (detailCode.startsWith('{') || detailCode.startsWith('['))
+      ? 'json'
+      : null
   return (
     <div className="ml-5 space-y-1.5 py-1">
       {results.length > 0 ? <NativeChatSearchResults results={results} /> : null}
       {diff ? <NativeChatDiffView lines={diff} /> : null}
-      {!diff && fullCommand ? (
+      {detailCode ? (
         <pre
           data-native-chat-code-content
           className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-chat-code-border bg-chat-code-surface p-2 font-mono text-chat-code text-chat-foreground scrollbar-sleek"
         >
-          {commandLanguage ? (
-            <NativeChatHighlightedCode code={fullCommand} language={commandLanguage} />
+          {detailLanguage ? (
+            <NativeChatHighlightedCode code={detailCode} language={detailLanguage} />
           ) : (
-            fullCommand
-          )}
-        </pre>
-      ) : null}
-      {!diff && !fullCommand && mcpArgumentsDetail ? (
-        <pre
-          data-native-chat-code-content
-          className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-chat-code-border bg-chat-code-surface p-2 font-mono text-chat-code text-chat-foreground scrollbar-sleek"
-        >
-          {isJsonMcpArgs ? (
-            <NativeChatHighlightedCode code={mcpArgumentsDetail} language="json" />
-          ) : (
-            mcpArgumentsDetail
+            detailCode
           )}
         </pre>
       ) : null}

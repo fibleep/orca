@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { NATIVE_CHAT_VISUAL_FRAME_NAME_PREFIX } from '../../../shared/native-chat/visuals/native-chat-visual-shell'
+import { NATIVE_CHAT_HTML_PREVIEW_FRAME_NAME_PREFIX } from '../../../shared/native-chat/visuals/native-chat-html-file-preview'
 import { HostFrameNavigationRegistry } from './host-frame-navigation-guard'
 
 type FakeFrame = {
@@ -46,5 +47,25 @@ describe('HostFrameNavigationRegistry', () => {
     // Unrelated frames outside registered visual/plugin trees are unaffected.
     const unrelated = makeFrame(4, 'other-frame', null)
     expect(registry.shouldBlock(unrelated, null, 'https://example.com')).toBe(false)
+  })
+
+  it('contains local HTML file preview frames after initial about:srcdoc and blocks nested or spoofed children', () => {
+    const registry = new HostFrameNavigationRegistry()
+    const previewFrame = makeFrame(10, `${NATIVE_CHAT_HTML_PREVIEW_FRAME_NAME_PREFIX}chan-html-1`)
+    registry.register(previewFrame)
+
+    expect(registry.shouldBlock(previewFrame, null, 'about:srcdoc')).toBe(false)
+    expect(registry.shouldBlock(previewFrame, previewFrame, 'about:srcdoc')).toBe(true)
+    expect(registry.shouldBlock(previewFrame, previewFrame, 'https://example.com')).toBe(true)
+
+    const nested = makeFrame(11, '', previewFrame)
+    const spoofed = makeFrame(
+      12,
+      `${NATIVE_CHAT_HTML_PREVIEW_FRAME_NAME_PREFIX}spoof`,
+      previewFrame
+    )
+    registry.register(spoofed)
+    expect(registry.shouldBlock(nested, previewFrame, 'about:srcdoc')).toBe(true)
+    expect(registry.shouldBlock(spoofed, null, 'about:srcdoc')).toBe(true)
   })
 })

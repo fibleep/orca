@@ -18,7 +18,7 @@ import {
   type Model3dHoverSummary
 } from '../../../../../../shared/file-preview/model3d/model3d-types'
 import { formatFileSize } from '../../../../../../shared/text/format-bytes'
-import { defaultModel3dCamera } from '../../media/model3d/model3d-camera'
+import { defaultModel3dCamera, readIsDarkTheme } from '../../media/model3d/model3d-camera'
 import { renderModel3dCanvas2d } from '../../media/model3d/model3d-canvas2d-renderer'
 import {
   loadToolFileHoverPreview,
@@ -271,9 +271,7 @@ function Model3dHoverBody({
     if (!canvas || !summary) {
       return
     }
-    const isDark = (canvas.closest('.dark, .light') ?? document.documentElement).classList.contains(
-      'dark'
-    )
+    const isDark = readIsDarkTheme(canvas)
     renderModel3dCanvas2d(
       canvas,
       {

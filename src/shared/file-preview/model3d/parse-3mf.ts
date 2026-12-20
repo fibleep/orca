@@ -1,8 +1,14 @@
-import { unzipSync } from 'fflate'
 import { finalizeModel3dMesh, MODEL_3D_MAX_TRIANGLES, type ParsedModel3d } from './model3d-types'
+import {
+  extract3mfModelXmls,
+  forEachElementBlock,
+  forEachStartTag,
+  parseTagAttrs,
+  type Extract3mfLimits
+} from './parse-3mf-zip'
 
-const MAX_MODEL_XML_BYTES = 32 * 1024 * 1024
 const MAX_COMPONENT_DEPTH = 16
+const MAX_COMPONENT_VISITS = 50_000
 
 const UNIT_SCALE_TO_MM: Readonly<Record<string, number>> = {
   micron: 0.001,
@@ -42,13 +48,7 @@ type Parsed3mfDocument = {
   buildItems: { objectId: string; transform: Affine3mf }[]
 }
 
-function readAttr(attrs: string, name: string): string | null {
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const match = new RegExp(`(?:^|\\s)${escaped}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(attrs)
-  return match ? (match[1] ?? match[2] ?? null) : null
-}
-
-function parseTransform(raw: string | null): Affine3mf {
+function parseTransform(raw: string | undefined): Affine3mf {
   if (!raw) {
     return IDENTITY
   }
@@ -105,47 +105,38 @@ function parseObjectMesh(body: string): Model3mfObject {
   const vertices: number[] = []
   const triangles: number[] = []
   const components: Model3mfObject['components'] = []
-  const vertexRegex = /<vertex\b([^>]*)\/?>/gi
-  let match: RegExpExecArray | null = vertexRegex.exec(body)
-  while (match !== null) {
-    const attrs = match[1]
-    const x = Number(readAttr(attrs, 'x'))
-    const y = Number(readAttr(attrs, 'y'))
-    const z = Number(readAttr(attrs, 'z'))
+  forEachStartTag(body, 'vertex', (rawAttrs) => {
+    const attrs = parseTagAttrs(rawAttrs)
+    const x = Number(attrs.get('x'))
+    const y = Number(attrs.get('y'))
+    const z = Number(attrs.get('z'))
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
       throw new Error('3MF mesh contains invalid vertex coordinates.')
     }
     vertices.push(x, y, z)
-    match = vertexRegex.exec(body)
-  }
-  const triRegex = /<triangle\b([^>]*)\/?>/gi
-  match = triRegex.exec(body)
-  while (match !== null) {
-    const attrs = match[1]
-    const v1 = Number(readAttr(attrs, 'v1'))
-    const v2 = Number(readAttr(attrs, 'v2'))
-    const v3 = Number(readAttr(attrs, 'v3'))
+  })
+  forEachStartTag(body, 'triangle', (rawAttrs) => {
+    const attrs = parseTagAttrs(rawAttrs)
+    const v1 = Number(attrs.get('v1'))
+    const v2 = Number(attrs.get('v2'))
+    const v3 = Number(attrs.get('v3'))
     if (!Number.isInteger(v1) || !Number.isInteger(v2) || !Number.isInteger(v3)) {
       throw new Error('3MF mesh contains invalid triangle indices.')
     }
     triangles.push(v1, v2, v3)
-    match = triRegex.exec(body)
-  }
-  const componentRegex = /<component\b([^>]*)\/?>/gi
-  match = componentRegex.exec(body)
-  while (match !== null) {
-    const attrs = match[1]
-    const objectId = readAttr(attrs, 'objectid')
+  })
+  forEachStartTag(body, 'component', (rawAttrs) => {
+    const attrs = parseTagAttrs(rawAttrs)
+    const objectId = attrs.get('objectid')
     if (objectId) {
-      const path = readAttr(attrs, 'p:path') ?? readAttr(attrs, 'path') ?? undefined
+      const path = attrs.get('p:path') ?? attrs.get('path')
       components.push({
         objectId,
         path: path?.replace(/^\/+/, ''),
-        transform: parseTransform(readAttr(attrs, 'transform'))
+        transform: parseTransform(attrs.get('transform'))
       })
     }
-    match = componentRegex.exec(body)
-  }
+  })
   return {
     vertices: new Float64Array(vertices),
     triangles: new Uint32Array(triangles),
@@ -154,73 +145,58 @@ function parseObjectMesh(body: string): Model3mfObject {
 }
 
 function parse3mfXml(xml: string): Parsed3mfDocument {
-  const modelMatch = /<model\b([^>]*)>/i.exec(xml)
-  if (!modelMatch) {
+  let unitScale = 1
+  let hasModel = false
+  forEachStartTag(xml, 'model', (rawAttrs) => {
+    if (!hasModel) {
+      hasModel = true
+      const unitName = (parseTagAttrs(rawAttrs).get('unit') ?? 'millimeter').toLowerCase()
+      unitScale = UNIT_SCALE_TO_MM[unitName] ?? 1
+    }
+  })
+  if (!hasModel) {
     throw new Error('Invalid 3MF model XML.')
   }
-  const unitName = (readAttr(modelMatch[1], 'unit') ?? 'millimeter').toLowerCase()
-  const unitScale = UNIT_SCALE_TO_MM[unitName] ?? 1
   const objects = new Map<string, Model3mfObject>()
-  const objectRegex = /<object\b([^>]*)>([\s\S]*?)<\/object>/gi
-  let match: RegExpExecArray | null = objectRegex.exec(xml)
-  while (match !== null) {
-    const id = readAttr(match[1], 'id')
+  forEachElementBlock(xml, 'object', (rawAttrs, body) => {
+    const id = parseTagAttrs(rawAttrs).get('id')
     if (id) {
-      objects.set(id, parseObjectMesh(match[2]))
+      objects.set(id, parseObjectMesh(body))
     }
-    match = objectRegex.exec(xml)
-  }
+  })
   const buildItems: Parsed3mfDocument['buildItems'] = []
-  const buildMatch = /<build\b[^>]*>([\s\S]*?)<\/build>/i.exec(xml)
-  if (buildMatch) {
-    const itemRegex = /<item\b([^>]*)\/?>/gi
-    match = itemRegex.exec(buildMatch[1])
-    while (match !== null) {
-      const objectId = readAttr(match[1], 'objectid')
+  forEachElementBlock(xml, 'build', (_rawAttrs, body) => {
+    forEachStartTag(body, 'item', (itemAttrs) => {
+      const attrs = parseTagAttrs(itemAttrs)
+      const objectId = attrs.get('objectid')
       if (objectId) {
-        buildItems.push({ objectId, transform: parseTransform(readAttr(match[1], 'transform')) })
+        buildItems.push({ objectId, transform: parseTransform(attrs.get('transform')) })
       }
-      match = itemRegex.exec(buildMatch[1])
-    }
-  }
+    })
+  })
   return { unitScale, objects, buildItems }
 }
 
 /** Parse a 3MF zip archive (including Bambu Studio sub-model component references) into mm coordinates. */
-export function parse3mf(bytes: Uint8Array): ParsedModel3d {
-  let totalInflated = 0
-  const entries = unzipSync(bytes, {
-    filter: (file) => {
-      if (!file.name.toLowerCase().endsWith('.model')) {
-        return false
-      }
-      const size = file.originalSize ?? 0
-      if (size > MAX_MODEL_XML_BYTES || totalInflated + size > MAX_MODEL_XML_BYTES) {
-        throw new Error('3MF model entry exceeds the maximum supported size.')
-      }
-      totalInflated += size
-      return true
-    }
-  })
-  const decoder = new TextDecoder('utf-8', { fatal: false })
+export function parse3mf(bytes: Uint8Array, limits?: Extract3mfLimits): ParsedModel3d {
+  const xmlEntries = extract3mfModelXmls(bytes, limits)
   const docs = new Map<string, Parsed3mfDocument>()
-  for (const [name, data] of Object.entries(entries)) {
-    if (data.byteLength > MAX_MODEL_XML_BYTES) {
-      throw new Error('3MF model entry exceeds the maximum supported size.')
-    }
-    docs.set(name.replace(/^\/+/, '').toLowerCase(), parse3mfXml(decoder.decode(data)))
+  for (const [key, xml] of xmlEntries) {
+    docs.set(key, parse3mfXml(xml))
   }
   const rootKey =
     (docs.has('3d/3dmodel.model') ? '3d/3dmodel.model' : [...docs.keys()][0]) ?? undefined
-  if (!rootKey) {
-    throw new Error('3MF archive does not contain a .model file.')
-  }
-  const rootDoc = docs.get(rootKey)
-  if (!rootDoc) {
+  const rootDoc = rootKey ? docs.get(rootKey) : undefined
+  if (!rootKey || !rootDoc) {
     throw new Error('3MF archive does not contain a .model file.')
   }
   const positions: number[] = []
+  let componentVisits = 0
   const emitObject = (docKey: string, objectId: string, matrix: Affine3mf, depth: number): void => {
+    componentVisits += 1
+    if (componentVisits > MAX_COMPONENT_VISITS) {
+      throw new Error('3MF component graph exceeds maximum visit limit.')
+    }
     if (depth > MAX_COMPONENT_DEPTH) {
       throw new Error('3MF component nesting exceeds maximum depth.')
     }

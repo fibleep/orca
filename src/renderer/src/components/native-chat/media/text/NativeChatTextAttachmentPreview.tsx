@@ -174,35 +174,44 @@ export function NativeChatTextAttachmentPreview({
     mode: 'preview' | 'source'
   }>({ path, mode: 'preview' })
   const htmlMode = htmlViewState.path === path ? htmlViewState.mode : 'preview'
-  const [htmlDoc, setHtmlDoc] = useState<{
-    path: string
-    revision: number
-    content: string
-  } | null>(null)
-  const htmlContent =
-    isHtml && htmlDoc && htmlDoc.path === path && htmlDoc.revision === revision
-      ? htmlDoc.content
-      : null
+  const [htmlDoc, setHtmlDoc] = useState<
+    | { source: AttachmentTextSource; status: 'ready'; content: string }
+    | { source: AttachmentTextSource; status: 'failed'; error: string }
+    | null
+  >(null)
+  const currentHtmlDoc = isHtml && htmlDoc?.source === source ? htmlDoc : null
+  const htmlContent = currentHtmlDoc?.status === 'ready' ? currentHtmlDoc.content : null
+  const htmlReadError = currentHtmlDoc?.status === 'failed' ? currentHtmlDoc.error : null
+  const sourceReady = source.size !== null
 
   useEffect(() => {
-    if (!isHtml || source.size === null || error || copyTooLarge) {
+    if (!isHtml || !sourceReady || error || copyTooLarge) {
       return
     }
     let cancelled = false
     void source.copyText().then(
       (content) => {
         if (!cancelled && !source.disposed) {
-          setHtmlDoc({ path, revision, content })
+          setHtmlDoc({ source, status: 'ready', content })
         }
       },
-      () => {
-        // Keep paged source fallback available if reading the full HTML text fails.
+      (cause: unknown) => {
+        if (!cancelled && !source.disposed) {
+          setHtmlDoc({
+            source,
+            status: 'failed',
+            error:
+              cause instanceof Error && cause.message
+                ? cause.message
+                : 'Unable to preview this HTML file.'
+          })
+        }
       }
     )
     return () => {
       cancelled = true
     }
-  }, [copyTooLarge, error, isHtml, path, revision, source])
+  }, [copyTooLarge, error, isHtml, source, sourceReady])
 
   const menu = useNativeChatAttachmentPreviewActions({
     path,
@@ -323,6 +332,25 @@ export function NativeChatTextAttachmentPreview({
                 >
                   {t('components.native-chat.htmlViewSource', 'Source')}
                 </Button>
+              </div>
+            ) : htmlReadError ? (
+              <div
+                role="alert"
+                className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted-foreground"
+              >
+                <p>{formatAttachmentPreviewError(htmlReadError, t)}</p>
+                <div className="flex items-center gap-2">
+                  <Button variant="outline" size="sm" disabled={busy} onClick={retry}>
+                    {t('common.retry', 'Retry')}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setHtmlViewState({ path, mode: 'source' })}
+                  >
+                    {t('components.native-chat.htmlViewSource', 'Source')}
+                  </Button>
+                </div>
               </div>
             ) : error ? null : htmlContent === null ? (
               <div className="flex flex-1 items-center justify-center">

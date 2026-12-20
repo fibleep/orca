@@ -1,7 +1,4 @@
-import {
-  filePreviewForPath,
-  isRangeOrDocumentPreview
-} from '../../../../../shared/file-preview/file-preview-kind'
+import { filePreviewForPath } from '../../../../../shared/file-preview/file-preview-kind'
 import { remoteFilePath } from '../../../../../shared/file-access/remote-file-locator'
 import type { RuntimeRemoteFileAddress } from './runtime-file-range-client'
 import type { RuntimeReadableFileContent } from '../runtime-file-client-types'
@@ -10,7 +7,7 @@ import type { RuntimeReadableFileContent } from '../runtime-file-client-types'
 export async function readRemoteRangePreview(
   remote: RuntimeRemoteFileAddress
 ): Promise<RuntimeReadableFileContent | null> {
-  if (!isRangeOrDocumentPreview(filePreviewForPath(remoteFilePath(remote)))) {
+  if (!filePreviewForPath(remoteFilePath(remote))) {
     return null
   }
   const { target, ...address } = remote

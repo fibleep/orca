@@ -12,6 +12,14 @@ const COMPONENT_U32 = 5125
 const COMPONENT_F32 = 5126
 const TRIANGLES_MODE = 4
 const MAX_NODE_DEPTH = 64
+const MAX_NODE_VISITS = 50_000
+
+function nonNegativeSafeInt(value: unknown, fallback?: number): number | null {
+  if (value === undefined && fallback !== undefined) {
+    return fallback
+  }
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
+}
 
 function readIndex(view: DataView, byteOffset: number, componentType: number): number {
   if (componentType === COMPONENT_U8) {
@@ -27,11 +35,23 @@ function readIndex(view: DataView, byteOffset: number, componentType: number): n
 }
 
 function recordAt(list: unknown, index: unknown): Record<string, unknown> | null {
-  if (!Array.isArray(list) || typeof index !== 'number' || !Number.isInteger(index)) {
+  if (!Array.isArray(list) || typeof index !== 'number' || !Number.isInteger(index) || index < 0) {
     return null
   }
   const item = list[index]
   return isRecord(item) ? item : null
+}
+
+function validatedBufferViewRange(
+  bufferView: Record<string, unknown>,
+  binLength: number
+): { viewOffset: number; viewEnd: number } {
+  const viewOffset = nonNegativeSafeInt(bufferView.byteOffset, 0)
+  const viewLength = nonNegativeSafeInt(bufferView.byteLength)
+  if (viewOffset === null || viewLength === null || viewOffset + viewLength > binLength) {
+    throw new Error('GLB bufferView bounds are invalid.')
+  }
+  return { viewOffset, viewEnd: Math.min(binLength, viewOffset + viewLength) }
 }
 
 function appendPrimitive(
@@ -46,11 +66,13 @@ function appendPrimitive(
     return
   }
   const posAccessor = recordAt(gltf.accessors, primitive.attributes.POSITION)
+  const vertexCount = posAccessor ? nonNegativeSafeInt(posAccessor.count) : null
   if (
     !posAccessor ||
     posAccessor.componentType !== COMPONENT_F32 ||
     posAccessor.type !== 'VEC3' ||
-    typeof posAccessor.count !== 'number'
+    vertexCount === null ||
+    vertexCount < 1
   ) {
     throw new Error('Unsupported GLB POSITION accessor.')
   }
@@ -58,19 +80,25 @@ function appendPrimitive(
   if (!posView) {
     throw new Error('GLB POSITION accessor is missing its bufferView.')
   }
-  const posBase =
-    (typeof posView.byteOffset === 'number' ? posView.byteOffset : 0) +
-    (typeof posAccessor.byteOffset === 'number' ? posAccessor.byteOffset : 0)
-  const posStride = typeof posView.byteStride === 'number' ? posView.byteStride : 12
-  const vertexCount = posAccessor.count
+  const { viewOffset: posViewOffset, viewEnd: posViewEnd } = validatedBufferViewRange(
+    posView,
+    binView.byteLength
+  )
+  const posAccessorOffset = nonNegativeSafeInt(posAccessor.byteOffset, 0)
+  const posStride = nonNegativeSafeInt(posView.byteStride, 12)
+  if (posAccessorOffset === null || posStride === null || posStride < 12) {
+    throw new Error('GLB POSITION accessor stride or offset is invalid.')
+  }
+  const posBase = posViewOffset + posAccessorOffset
+  if (!Number.isSafeInteger(posBase) || posBase + (vertexCount - 1) * posStride + 12 > posViewEnd) {
+    throw new Error('GLB POSITION accessor extends past bufferView bounds.')
+  }
+
   const emitVertex = (idx: number): void => {
     if (idx < 0 || idx >= vertexCount) {
       throw new Error('GLB vertex index is out of bounds.')
     }
     const off = posBase + idx * posStride
-    if (off + 12 > binView.byteLength) {
-      throw new Error('GLB buffer overrun while reading vertex.')
-    }
     const x = binView.getFloat32(off, true)
     const y = binView.getFloat32(off + 4, true)
     const z = binView.getFloat32(off + 8, true)
@@ -84,7 +112,8 @@ function appendPrimitive(
   if (primitive.indices !== undefined) {
     const idxAccessor = recordAt(gltf.accessors, primitive.indices)
     const idxView = idxAccessor ? recordAt(gltf.bufferViews, idxAccessor.bufferView) : null
-    if (!idxAccessor || !idxView || typeof idxAccessor.count !== 'number') {
+    const idxCount = idxAccessor ? nonNegativeSafeInt(idxAccessor.count) : null
+    if (!idxAccessor || !idxView || idxCount === null || idxCount < 3) {
       throw new Error('Invalid GLB index accessor.')
     }
     const componentType =
@@ -100,16 +129,21 @@ function appendPrimitive(
     if (elemBytes === 0) {
       throw new Error('Unsupported GLB index component type.')
     }
-    const idxBase =
-      (typeof idxView.byteOffset === 'number' ? idxView.byteOffset : 0) +
-      (typeof idxAccessor.byteOffset === 'number' ? idxAccessor.byteOffset : 0)
-    for (let i = 0; i + 2 < idxAccessor.count; i += 3) {
+    const { viewOffset: idxViewOffset, viewEnd: idxViewEnd } = validatedBufferViewRange(
+      idxView,
+      binView.byteLength
+    )
+    const idxAccessorOffset = nonNegativeSafeInt(idxAccessor.byteOffset, 0)
+    if (idxAccessorOffset === null || idxView.byteStride !== undefined) {
+      throw new Error('GLB index accessor stride or offset is invalid.')
+    }
+    const idxBase = idxViewOffset + idxAccessorOffset
+    if (!Number.isSafeInteger(idxBase) || idxBase + idxCount * elemBytes > idxViewEnd) {
+      throw new Error('GLB index accessor extends past bufferView bounds.')
+    }
+    for (let i = 0; i + 2 < idxCount; i += 3) {
       for (let k = 0; k < 3; k += 1) {
-        const off = idxBase + (i + k) * elemBytes
-        if (off + elemBytes > binView.byteLength) {
-          throw new Error('GLB buffer overrun while reading index.')
-        }
-        emitVertex(readIndex(binView, off, componentType))
+        emitVertex(readIndex(binView, idxBase + (i + k) * elemBytes, componentType))
       }
       if (positions.length / 9 > MODEL_3D_MAX_TRIANGLES) {
         throw new Error('3D model exceeds the maximum supported triangle count.')
@@ -168,6 +202,7 @@ export function parseGlb(bytes: Uint8Array): ParsedModel3d {
   }
   const binView = new DataView(binBytes.buffer, binBytes.byteOffset, binBytes.byteLength)
   const positions: number[] = []
+  let nodeVisits = 0
   const emitMesh = (meshIndex: unknown, matrix: GlbMat4): void => {
     const mesh = recordAt(parsed.meshes, meshIndex)
     if (!mesh || !Array.isArray(mesh.primitives)) {
@@ -180,6 +215,10 @@ export function parseGlb(bytes: Uint8Array): ParsedModel3d {
     }
   }
   const visitNode = (nodeIndex: unknown, parentMatrix: GlbMat4, depth: number): void => {
+    nodeVisits += 1
+    if (nodeVisits > MAX_NODE_VISITS) {
+      throw new Error('GLB node hierarchy exceeds maximum visit limit.')
+    }
     if (depth > MAX_NODE_DEPTH) {
       throw new Error('GLB node hierarchy exceeds maximum depth.')
     }

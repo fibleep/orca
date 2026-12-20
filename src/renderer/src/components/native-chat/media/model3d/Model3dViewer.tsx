@@ -12,15 +12,11 @@ import {
   clampModel3dDistance,
   clampModel3dPitch,
   defaultModel3dCamera,
+  readIsDarkTheme,
   type Model3dCamera
 } from './model3d-camera'
 import { renderModel3dCanvas2d } from './model3d-canvas2d-renderer'
 import { createModel3dWebglRenderer, type Model3dWebglHandle } from './model3d-webgl-renderer'
-
-function readIsDarkTheme(element: Element | null): boolean {
-  const root = element?.closest('.dark, .light') ?? document.documentElement
-  return root.classList.contains('dark')
-}
 
 export function Model3dViewer({
   bytes,

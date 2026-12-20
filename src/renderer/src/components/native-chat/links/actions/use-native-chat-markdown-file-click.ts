@@ -27,16 +27,17 @@ export function useNativeChatMarkdownFileLinkClick(
         return
       }
       const route = routeNativeChatHref(href)
-      if (route.kind !== 'file') {
+      if (route.kind !== 'file' || /[\\/]$/.test(route.pathText)) {
         onLinkClick(event, href)
         return
       }
       const resolved = resolveToolFileRuntimePath(href, route.pathText, owner)
-      if (
-        !resolved.runtimeContext ||
-        !resolved.absolutePath ||
-        nativeChatAttachmentPreviewKind(resolved.absolutePath) === 'none'
-      ) {
+      if (!resolved.runtimeContext || !resolved.absolutePath) {
+        onLinkClick(event, href)
+        return
+      }
+      const previewKind = nativeChatAttachmentPreviewKind(resolved.absolutePath)
+      if (previewKind === 'none' || previewKind === 'video') {
         onLinkClick(event, href)
         return
       }

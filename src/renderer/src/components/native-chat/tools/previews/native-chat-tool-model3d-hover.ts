@@ -11,6 +11,7 @@ import type {
 import { sharedPromiseSettlementWaiters } from '../../../../../../shared/concurrency/promise-settlement-waiters'
 import {
   MODEL_3D_HOVER_MAX_BYTES,
+  model3dFormatForPath,
   subsampleModel3dPositions,
   type Model3dFormat,
   type Model3dHoverSummary
@@ -32,20 +33,6 @@ export type Model3dHoverPreviewResult =
       reason: 'directory'
     }
 
-function formatFromPath(filePath: string): Model3dFormat {
-  const lower = filePath.toLowerCase()
-  if (lower.endsWith('.3mf')) {
-    return '3mf'
-  }
-  if (lower.endsWith('.obj')) {
-    return 'obj'
-  }
-  if (lower.endsWith('.glb')) {
-    return 'glb'
-  }
-  return 'stl'
-}
-
 function wait<T>(promise: Promise<T>, signal: AbortSignal, timeoutMs: number): Promise<T> {
   return sharedPromiseSettlementWaiters(promise).wait({ signal, timeoutMs })
 }
@@ -58,7 +45,7 @@ export async function readModel3dHoverPreview(
   signal: AbortSignal,
   timeoutMs: number
 ): Promise<Model3dHoverPreviewResult> {
-  const format = formatFromPath(absolutePath)
+  const format = model3dFormatForPath(absolutePath) ?? 'stl'
   if (runtimeContext.connectionId) {
     return { kind: 'model3d', format }
   }

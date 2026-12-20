@@ -3,18 +3,23 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import type { AttachmentTextRead } from '../../../../../../shared/attachment-text/attachment-text-source'
+import { NATIVE_CHAT_HTML_PREVIEW_FRAME_NAME_PREFIX } from '../../../../../../shared/native-chat/visuals/native-chat-html-file-preview'
 import { NativeChatFileOpenContext } from '../../links/actions/native-chat-link-click-context'
 import type { NativeChatFileOpener } from '../../links/actions/use-native-chat-file-link-click'
 import { NativeChatAttachmentPreview } from './NativeChatAttachmentPreview'
-import { wrapSandboxedHtmlFileDocument } from './NativeChatHtmlFilePreview'
+import { buildSandboxedHtmlFileDocument } from './NativeChatHtmlFilePreview'
 
-function makeHtmlReader(html: string): AttachmentTextRead {
-  const bytes = new TextEncoder().encode(html)
+function toBase64(bytes: Uint8Array): string {
   let binary = ''
   for (const byte of bytes) {
     binary += String.fromCharCode(byte)
   }
-  const base64 = btoa(binary)
+  return btoa(binary)
+}
+
+function makeHtmlReader(html: string): AttachmentTextRead {
+  const bytes = new TextEncoder().encode(html)
+  const base64 = toBase64(bytes)
   return async (request) => ({
     path: request.path,
     contentBase64: request.offset === 0 ? base64 : '',
@@ -30,28 +35,29 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('wrapSandboxedHtmlFileDocument', () => {
-  it('injects opaque base and CSP right after <head> or <!doctype> or at document start', () => {
-    const withHead = wrapSandboxedHtmlFileDocument(
-      '<!doctype html><html><head><title>Hi</title></head><body>Hi</body></html>'
-    )
-    expect(withHead).toContain(
-      '<head><base href="about:srcdoc"><meta http-equiv="Content-Security-Policy"'
-    )
-    expect(withHead).toContain("connect-src 'none'")
-
-    const withDoctype = wrapSandboxedHtmlFileDocument('<!DOCTYPE html><p>Body</p>')
-    expect(withDoctype.startsWith('<!DOCTYPE html><base href="about:srcdoc">')).toBe(true)
-
-    const fragment = wrapSandboxedHtmlFileDocument('<h1>Hello</h1>')
-    expect(fragment.startsWith('<base href="about:srcdoc">')).toBe(true)
+describe('buildSandboxedHtmlFileDocument', () => {
+  it('unconditionally prepends base and CSP before author HTML so <!-- <head> --> cannot bypass it', () => {
+    const poisoned = '<!doctype html><!-- <head> --><script>evil()</script><head></head>'
+    const built = buildSandboxedHtmlFileDocument(poisoned)
+    expect(
+      built.startsWith('<!doctype html><head><meta charset="utf-8"><base href="about:srcdoc">')
+    ).toBe(true)
+    const cspIndex = built.indexOf('http-equiv="Content-Security-Policy"')
+    const commentIndex = built.indexOf('<!-- <head> -->')
+    const scriptIndex = built.indexOf('<script>evil()</script>')
+    expect(cspIndex).toBeGreaterThan(-1)
+    expect(cspIndex).toBeLessThan(commentIndex)
+    expect(commentIndex).toBeLessThan(scriptIndex)
+    expect(built).toContain("connect-src 'none'")
+    expect(built).toContain("base-uri 'none'")
   })
 })
 
 describe('NativeChatAttachmentPreview HTML modal', () => {
-  it('defaults to a sandboxed iframe without allow-same-origin, toggles to Source, and promotes actions without duplicates', async () => {
+  it('defaults to a contained sandboxed iframe without allow-same-origin, toggles to Source without re-reading, and promotes actions', async () => {
     const html =
       '<!doctype html><html><head><title>Guide</title></head><body><h1>Interactive Guide</h1></body></html>'
+    const reader = vi.fn(makeHtmlReader(html))
     const onOpenInEditor = vi.fn()
     const onClose = vi.fn()
     const openFile: NativeChatFileOpener = {
@@ -73,7 +79,7 @@ describe('NativeChatAttachmentPreview HTML modal', () => {
               worktreeId: 'wt-1',
               worktreePath: '/repo'
             }}
-            reader={makeHtmlReader(html)}
+            reader={reader}
             onOpenInEditor={onOpenInEditor}
             onClose={onClose}
           />
@@ -86,11 +92,16 @@ describe('NativeChatAttachmentPreview HTML modal', () => {
       expect(node).not.toBeNull()
       return node
     })
+    expect(
+      iframe?.getAttribute('name')?.startsWith(NATIVE_CHAT_HTML_PREVIEW_FRAME_NAME_PREFIX)
+    ).toBe(true)
     expect(iframe?.getAttribute('sandbox')).toBe('allow-scripts')
     expect(iframe?.getAttribute('sandbox')).not.toContain('allow-same-origin')
     expect(iframe?.getAttribute('referrerpolicy')).toBe('no-referrer')
     expect(iframe?.getAttribute('srcdoc')).toContain("connect-src 'none'")
     expect(iframe?.getAttribute('srcdoc')).toContain('Interactive Guide')
+
+    const readCountAfterInitialLoad = reader.mock.calls.length
 
     expect(screen.getByRole('button', { name: 'Open in Orca browser' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Open in editor' })).toBeTruthy()
@@ -115,11 +126,56 @@ describe('NativeChatAttachmentPreview HTML modal', () => {
     await waitFor(() => {
       expect(document.querySelector('iframe')).not.toBeNull()
     })
+    expect(reader.mock.calls.length).toBe(readCountAfterInitialLoad)
 
     fireEvent.click(screen.getByRole('button', { name: 'Open in Orca browser' }))
     expect(openFile.open).toHaveBeenCalledWith(expect.stringContaining('guide.html'), {
       destination: 'orca-browser'
     })
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows an error alert instead of an infinite spinner when full HTML read fails', async () => {
+    const encoder = new TextEncoder()
+    const totalSize = 128 * 1024
+    let calls = 0
+    const reader: AttachmentTextRead = async (request) => {
+      calls += 1
+      if (calls === 1) {
+        const byteLength = Math.min(request.length, totalSize)
+        const chunk = encoder
+          .encode('<h1>partial</h1>'.padEnd(byteLength, ' '))
+          .subarray(0, byteLength)
+        return {
+          path: request.path,
+          contentBase64: toBase64(chunk),
+          bytesRead: chunk.length,
+          eof: chunk.length >= totalSize,
+          size: totalSize,
+          snapshot: 'b'.repeat(64)
+        }
+      }
+      throw new Error('Disk read failed')
+    }
+
+    render(
+      <TooltipProvider>
+        <NativeChatAttachmentPreview
+          path="/repo/docs/broken.html"
+          target={{ kind: 'local' }}
+          runtimeContext={{ target: { kind: 'local' }, worktreeId: 'wt-1', worktreePath: '/repo' }}
+          reader={reader}
+          onClose={vi.fn()}
+        />
+      </TooltipProvider>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain('Disk read failed')
+    })
+    expect(document.querySelector('iframe')).toBeNull()
+    expect(document.querySelector('.animate-spin')).toBeNull()
+    fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
+    expect(document.querySelector('iframe')).toBeNull()
   })
 })

@@ -6,101 +6,15 @@ import {
   buildViewerViewMatrix,
   type Model3dCamera
 } from './model3d-camera'
+import {
+  createWebglProgram,
+  LINE_FRAGMENT_SHADER,
+  LINE_VERTEX_SHADER,
+  MESH_FRAGMENT_SHADER,
+  MESH_VERTEX_SHADER
+} from './model3d-webgl-shaders'
 
 const MAX_WIREFRAME_TRIANGLES = 60_000
-
-const MESH_VERTEX_SHADER = `
-attribute vec3 aPosition;
-attribute vec3 aNormal;
-uniform mat4 uModelView;
-uniform mat4 uProjection;
-uniform mat3 uNormalMatrix;
-varying vec3 vNormal;
-void main() {
-  vNormal = normalize(uNormalMatrix * aNormal);
-  gl_Position = uProjection * uModelView * vec4(aPosition, 1.0);
-}
-`
-
-const MESH_FRAGMENT_SHADER = `
-precision mediump float;
-varying vec3 vNormal;
-uniform vec3 uBaseColor;
-uniform vec3 uRimColor;
-uniform vec3 uGroundColor;
-void main() {
-  vec3 n = normalize(gl_FrontFacing ? vNormal : -vNormal);
-  vec3 keyDir = normalize(vec3(0.55, 0.78, 0.62));
-  vec3 rimDir = normalize(vec3(-0.65, 0.35, -0.55));
-  float key = max(dot(n, keyDir), 0.0);
-  float rim = max(dot(n, rimDir), 0.0);
-  float hemi = n.y * 0.5 + 0.5;
-  vec3 ambient = mix(uGroundColor, vec3(1.0), hemi) * 0.38;
-  vec3 color = uBaseColor * (ambient + key * 0.68) + uRimColor * (rim * 0.24);
-  gl_FragColor = vec4(color, 1.0);
-}
-`
-
-const LINE_VERTEX_SHADER = `
-attribute vec3 aPosition;
-attribute vec3 aColor;
-uniform mat4 uModelView;
-uniform mat4 uProjection;
-varying vec3 vColor;
-void main() {
-  vColor = aColor;
-  gl_Position = uProjection * uModelView * vec4(aPosition, 1.0);
-}
-`
-
-const LINE_FRAGMENT_SHADER = `
-precision mediump float;
-varying vec3 vColor;
-void main() {
-  gl_FragColor = vec4(vColor, 1.0);
-}
-`
-
-function compileShader(gl: WebGLRenderingContext, type: number, source: string): WebGLShader {
-  const shader = gl.createShader(type)
-  if (!shader) {
-    throw new Error('Could not allocate WebGL shader.')
-  }
-  gl.shaderSource(shader, source)
-  gl.compileShader(shader)
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    const info = gl.getShaderInfoLog(shader) ?? 'shader compile error'
-    gl.deleteShader(shader)
-    throw new Error(info)
-  }
-  return shader
-}
-
-function createProgram(
-  gl: WebGLRenderingContext,
-  vertexSrc: string,
-  fragmentSrc: string
-): WebGLProgram {
-  const vert = compileShader(gl, gl.VERTEX_SHADER, vertexSrc)
-  const frag = compileShader(gl, gl.FRAGMENT_SHADER, fragmentSrc)
-  const program = gl.createProgram()
-  if (!program) {
-    gl.deleteShader(vert)
-    gl.deleteShader(frag)
-    throw new Error('Could not allocate WebGL program.')
-  }
-  gl.attachShader(program, vert)
-  gl.attachShader(program, frag)
-  gl.linkProgram(program)
-  gl.deleteShader(vert)
-  gl.deleteShader(frag)
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    const info = gl.getProgramInfoLog(program) ?? 'program link error'
-    gl.deleteProgram(program)
-    throw new Error(info)
-  }
-  return program
-}
 
 function extractNormalMatrix(mv: Float32Array): Float32Array {
   return new Float32Array([mv[0], mv[1], mv[2], mv[4], mv[5], mv[6], mv[8], mv[9], mv[10]])
@@ -145,6 +59,29 @@ function buildWireframeBuffers(
   return { positions: linePos, colors: lineCol, vertexCount: triCount * 6 }
 }
 
+function drawColoredLines(
+  gl: WebGLRenderingContext,
+  program: WebGLProgram,
+  projection: Float32Array,
+  modelView: Float32Array,
+  posBuffer: WebGLBuffer | null,
+  colBuffer: WebGLBuffer | null,
+  vertexCount: number
+): void {
+  gl.useProgram(program)
+  gl.uniformMatrix4fv(gl.getUniformLocation(program, 'uProjection'), false, projection)
+  gl.uniformMatrix4fv(gl.getUniformLocation(program, 'uModelView'), false, modelView)
+  const aPos = gl.getAttribLocation(program, 'aPosition')
+  const aCol = gl.getAttribLocation(program, 'aColor')
+  gl.bindBuffer(gl.ARRAY_BUFFER, posBuffer)
+  gl.enableVertexAttribArray(aPos)
+  gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0)
+  gl.bindBuffer(gl.ARRAY_BUFFER, colBuffer)
+  gl.enableVertexAttribArray(aCol)
+  gl.vertexAttribPointer(aCol, 3, gl.FLOAT, false, 0, 0)
+  gl.drawArrays(gl.LINES, 0, vertexCount)
+}
+
 export type Model3dWebglHandle = {
   render: (
     camera: Model3dCamera,
@@ -168,8 +105,8 @@ export function createModel3dWebglRenderer(
   if (!gl) {
     return null
   }
-  const meshProgram = createProgram(gl, MESH_VERTEX_SHADER, MESH_FRAGMENT_SHADER)
-  const lineProgram = createProgram(gl, LINE_VERTEX_SHADER, LINE_FRAGMENT_SHADER)
+  const meshProgram = createWebglProgram(gl, MESH_VERTEX_SHADER, MESH_FRAGMENT_SHADER)
+  const lineProgram = createWebglProgram(gl, LINE_VERTEX_SHADER, LINE_FRAGMENT_SHADER)
   const posBuffer = gl.createBuffer()
   const normBuffer = gl.createBuffer()
   const gridPosBuffer = gl.createBuffer()
@@ -182,21 +119,29 @@ export function createModel3dWebglRenderer(
   gl.bindBuffer(gl.ARRAY_BUFFER, normBuffer)
   gl.bufferData(gl.ARRAY_BUFFER, model.normals, gl.STATIC_DRAW)
 
-  let cachedDark: boolean | null = null
+  let cachedGridDark: boolean | null = null
+  let cachedWireDark: boolean | null = null
   let gridVertexCount = 0
   let wireVertexCount = 0
 
-  const syncThemeBuffers = (isDark: boolean): void => {
-    if (!gl || cachedDark === isDark) {
+  const syncGridBuffers = (isDark: boolean): void => {
+    if (!gl || cachedGridDark === isDark) {
       return
     }
-    cachedDark = isDark
+    cachedGridDark = isDark
     const grid = buildGridAndAxesGeometry(model.bounds, model.upAxis, model.unitsInMm, isDark)
     gridVertexCount = grid.positions.length / 3
     gl.bindBuffer(gl.ARRAY_BUFFER, gridPosBuffer)
     gl.bufferData(gl.ARRAY_BUFFER, grid.positions, gl.STATIC_DRAW)
     gl.bindBuffer(gl.ARRAY_BUFFER, gridColBuffer)
     gl.bufferData(gl.ARRAY_BUFFER, grid.colors, gl.STATIC_DRAW)
+  }
+
+  const syncWireframeBuffers = (isDark: boolean): void => {
+    if (!gl || cachedWireDark === isDark) {
+      return
+    }
+    cachedWireDark = isDark
     const wire = buildWireframeBuffers(model.positions, isDark)
     wireVertexCount = wire.vertexCount
     gl.bindBuffer(gl.ARRAY_BUFFER, wirePosBuffer)
@@ -210,7 +155,12 @@ export function createModel3dWebglRenderer(
       if (!gl) {
         return
       }
-      syncThemeBuffers(isDark)
+      if (showGrid) {
+        syncGridBuffers(isDark)
+      }
+      if (wireframe) {
+        syncWireframeBuffers(isDark)
+      }
       const width = Math.max(canvas.width, 1)
       const height = Math.max(canvas.height, 1)
       gl.viewport(0, 0, width, height)
@@ -224,34 +174,27 @@ export function createModel3dWebglRenderer(
       const modelView = buildModelViewMatrix(model.bounds.center, model.upAxis, camera)
 
       if (showGrid && gridVertexCount > 0) {
-        const viewerView = buildViewerViewMatrix(camera)
-        gl.useProgram(lineProgram)
-        gl.uniformMatrix4fv(gl.getUniformLocation(lineProgram, 'uProjection'), false, projection)
-        gl.uniformMatrix4fv(gl.getUniformLocation(lineProgram, 'uModelView'), false, viewerView)
-        const aPos = gl.getAttribLocation(lineProgram, 'aPosition')
-        const aCol = gl.getAttribLocation(lineProgram, 'aColor')
-        gl.bindBuffer(gl.ARRAY_BUFFER, gridPosBuffer)
-        gl.enableVertexAttribArray(aPos)
-        gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0)
-        gl.bindBuffer(gl.ARRAY_BUFFER, gridColBuffer)
-        gl.enableVertexAttribArray(aCol)
-        gl.vertexAttribPointer(aCol, 3, gl.FLOAT, false, 0, 0)
-        gl.drawArrays(gl.LINES, 0, gridVertexCount)
+        drawColoredLines(
+          gl,
+          lineProgram,
+          projection,
+          buildViewerViewMatrix(camera),
+          gridPosBuffer,
+          gridColBuffer,
+          gridVertexCount
+        )
       }
 
       if (wireframe) {
-        gl.useProgram(lineProgram)
-        gl.uniformMatrix4fv(gl.getUniformLocation(lineProgram, 'uProjection'), false, projection)
-        gl.uniformMatrix4fv(gl.getUniformLocation(lineProgram, 'uModelView'), false, modelView)
-        const aPos = gl.getAttribLocation(lineProgram, 'aPosition')
-        const aCol = gl.getAttribLocation(lineProgram, 'aColor')
-        gl.bindBuffer(gl.ARRAY_BUFFER, wirePosBuffer)
-        gl.enableVertexAttribArray(aPos)
-        gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0)
-        gl.bindBuffer(gl.ARRAY_BUFFER, wireColBuffer)
-        gl.enableVertexAttribArray(aCol)
-        gl.vertexAttribPointer(aCol, 3, gl.FLOAT, false, 0, 0)
-        gl.drawArrays(gl.LINES, 0, wireVertexCount)
+        drawColoredLines(
+          gl,
+          lineProgram,
+          projection,
+          modelView,
+          wirePosBuffer,
+          wireColBuffer,
+          wireVertexCount
+        )
         return
       }
 

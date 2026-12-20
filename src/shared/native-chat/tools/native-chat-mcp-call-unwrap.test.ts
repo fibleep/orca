@@ -97,6 +97,13 @@ describe('Antigravity call_mcp_tool unwrapping', () => {
       target: '',
       mcpArgumentsDetail: null
     })
+    expect(toolRunSummaryMembers([emptyObj])).toEqual([
+      {
+        name: 'call_mcp_tool',
+        arg: '',
+        mcpIdentity: { server: 'doop', tool: 'list_canvases' }
+      }
+    ])
 
     const nullArgs = {
       type: 'tool-call' as const,

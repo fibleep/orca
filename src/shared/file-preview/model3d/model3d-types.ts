@@ -1,3 +1,5 @@
+import { filePreviewExtension } from '../file-preview-kind'
+
 export const BAMBU_A1_BED_MM = 256
 export const MODEL_3D_MAX_TRIANGLES = 2_000_000
 export const MODEL_3D_HOVER_MAX_BYTES = 2 * 1024 * 1024
@@ -160,6 +162,21 @@ export function subsampleModel3dPositions(
     }
   }
   return out
+}
+
+export function model3dFormatForPath(filePath: string): Model3dFormat | null {
+  switch (filePreviewExtension(filePath)) {
+    case '.stl':
+      return 'stl'
+    case '.3mf':
+      return '3mf'
+    case '.obj':
+      return 'obj'
+    case '.glb':
+      return 'glb'
+    default:
+      return null
+  }
 }
 
 export function formatModel3dDimensions(

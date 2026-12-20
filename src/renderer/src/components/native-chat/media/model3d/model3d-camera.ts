@@ -16,6 +16,11 @@ export type Vec3 = readonly [number, number, number]
 
 export type Mat4 = readonly number[]
 
+export function readIsDarkTheme(element: Element | null): boolean {
+  const root = element?.closest('.dark, .light') ?? document.documentElement
+  return root.classList.contains('dark')
+}
+
 export function defaultModel3dCamera(bounds: Model3dBounds): Model3dCamera {
   return {
     yaw: Math.PI / 4,

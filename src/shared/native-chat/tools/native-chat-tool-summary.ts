@@ -247,7 +247,7 @@ export function toolRunSummaryMembers(blocks: readonly NativeChatBlock[]): ToolR
     if (mcpIdentity) {
       const unwrapped = normalizeToolInput(unwrapNativeChatToolInput(name, block.input))
       const summary = primaryMcpArgumentSummary(unwrapped, normalizedToolFilePath(unwrapped))
-      arg = summary ? textSlice.sliceAtCodeUnitLimit(summary, 28) : briefToolArg(unwrapped)
+      arg = summary !== null ? textSlice.sliceAtCodeUnitLimit(summary, 28) : briefToolArg(unwrapped)
     } else {
       arg = briefToolArg(block.input)
     }

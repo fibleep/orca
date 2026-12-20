@@ -1,5 +1,9 @@
 import { zipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
+import { filePreviewForPath } from '../file-preview-kind'
+import { nativeChatAttachmentPreviewKind } from '../../native-chat/attachments/native-chat-attachment-preview-kind'
+import { model3dFormatForPath } from './model3d-types'
+import { parse3mf } from './parse-3mf'
 import { parseModel3d } from './parse-model3d'
 
 function makeBinaryStl(headerText: string, maxX = 100): Uint8Array {
@@ -192,5 +196,101 @@ describe('parseModel3d', () => {
     expect(() => parseModel3d(new TextEncoder().encode('v 0 0 0\nf 1 9 2'), 'bad.obj')).toThrow()
     expect(() => parseModel3d(new Uint8Array([1, 2, 3, 4]), 'bad.glb')).toThrow()
     expect(() => parseModel3d(new Uint8Array([]), 'bad.txt')).toThrow()
+  })
+
+  it('keeps model3d in NativeChatAttachmentPreviewKind rather than FilePreviewKind', () => {
+    expect(filePreviewForPath('/repo/part.stl')).toBeNull()
+    expect(filePreviewForPath('/repo/part.obj')).toBeNull()
+    expect(model3dFormatForPath('/repo/part.3mf')).toBe('3mf')
+    expect(nativeChatAttachmentPreviewKind('/repo/part.stl')).toBe('model3d')
+    expect(nativeChatAttachmentPreviewKind('/repo/part.glb')).toBe('model3d')
+  })
+
+  it('handles unclosed <object> ReDoS 3MF input linearly and blocks zip-bomb cumulative budgets', () => {
+    const encoder = new TextEncoder()
+    const unclosed = `<model>${'<object id="1">'.repeat(2000)}`
+    const redosZip = zipSync({ '3D/3dmodel.model': encoder.encode(unclosed) })
+    const start = performance.now()
+    expect(() => parse3mf(redosZip)).toThrow()
+    expect(performance.now() - start).toBeLessThan(50)
+
+    const largeXml = `<model><resources>${'<!-- padding -->'.repeat(80)}</resources></model>`
+    const bombZip = zipSync({ '3D/3dmodel.model': encoder.encode(largeXml) })
+    expect(() => parse3mf(bombZip, { maxBytes: 256 })).toThrow(/budget/i)
+  })
+
+  it('blocks exponential DAG bombs in both 3MF and GLB', () => {
+    const encoder = new TextEncoder()
+    const objects3mf: string[] = [
+      '<object id="0"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/></vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object>'
+    ]
+    for (let level = 1; level <= 16; level += 1) {
+      const prev = level - 1
+      objects3mf.push(
+        `<object id="${level}"><components><component objectid="${prev}"/><component objectid="${prev}"/></components></object>`
+      )
+    }
+    const dag3mf = zipSync({
+      '3D/3dmodel.model': encoder.encode(
+        `<model><resources>${objects3mf.join('')}</resources><build><item objectid="16"/></build></model>`
+      )
+    })
+    expect(() => parse3mf(dag3mf)).toThrow(/maximum visit limit/i)
+
+    const glbNodes: Record<string, unknown>[] = [{ mesh: 0 }]
+    for (let level = 1; level <= 16; level += 1) {
+      glbNodes.push({ children: [level - 1, level - 1] })
+    }
+    const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0])
+    const dagGlb = makeGlb(
+      {
+        asset: { version: '2.0' },
+        scene: 0,
+        scenes: [{ nodes: [16] }],
+        nodes: glbNodes,
+        meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+        accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }],
+        bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: positions.byteLength }]
+      },
+      new Uint8Array(positions.buffer)
+    )
+    expect(() => parseModel3d(dagGlb, 'dag.glb')).toThrow(/maximum visit limit/i)
+  })
+
+  it('rejects GLB accessors with invalid stride, NaN/negative offsets, or OOB bufferView bounds', () => {
+    const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0])
+    const bin = new Uint8Array(positions.buffer)
+    const badStride = makeGlb(
+      {
+        asset: { version: '2.0' },
+        meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+        accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }],
+        bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: bin.byteLength, byteStride: 0 }]
+      },
+      bin
+    )
+    expect(() => parseModel3d(badStride, 'bad-stride.glb')).toThrow(/stride/i)
+
+    const badOffset = makeGlb(
+      {
+        asset: { version: '2.0' },
+        meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+        accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', byteOffset: -4 }],
+        bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: bin.byteLength }]
+      },
+      bin
+    )
+    expect(() => parseModel3d(badOffset, 'bad-offset.glb')).toThrow(/offset/i)
+
+    const oobView = makeGlb(
+      {
+        asset: { version: '2.0' },
+        meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+        accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }],
+        bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: bin.byteLength + 100 }]
+      },
+      bin
+    )
+    expect(() => parseModel3d(oobView, 'oob.glb')).toThrow(/bounds/i)
   })
 })

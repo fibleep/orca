@@ -146,9 +146,9 @@ describe('NativeChatMarkdown file:// link previews and modals', () => {
     })
   })
 
-  it('bypasses the modal on modifier clicks, non-previewable files, and web/GitHub links', () => {
+  it('bypasses the modal on modifier clicks, non-previewable files, video/directory links, and web/GitHub links', () => {
     renderMarkdown(
-      'Check [report.md](file:///repo/report.md), [archive.zip](file:///repo/archive.zip), [web](https://example.com), and [pr](https://github.com/org/repo/pull/1).'
+      'Check [report.md](file:///repo/report.md), [archive.zip](file:///repo/archive.zip), [demo.mp4](file:///repo/demo.mp4), [src/](file:///repo/src/), [web](https://example.com), and [pr](https://github.com/org/repo/pull/1).'
     )
 
     const reportLink = screen.getByRole('link', { name: 'report.md' })
@@ -156,10 +156,12 @@ describe('NativeChatMarkdown file:// link previews and modals', () => {
     fireEvent.click(reportLink, { ctrlKey: true })
     fireEvent.click(reportLink, { shiftKey: true })
     fireEvent.click(screen.getByRole('link', { name: 'archive.zip' }))
+    fireEvent.click(screen.getByRole('link', { name: 'demo.mp4' }))
+    fireEvent.click(screen.getByRole('link', { name: 'src/' }))
     fireEvent.click(screen.getByRole('link', { name: 'web' }))
     fireEvent.click(screen.getByRole('link', { name: 'pr' }))
 
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(ON_LINK_CLICK).toHaveBeenCalledTimes(6)
+    expect(ON_LINK_CLICK).toHaveBeenCalledTimes(8)
   })
 })
