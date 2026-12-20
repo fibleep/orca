@@ -42,6 +42,7 @@ export function nativeChatToolLineView(
   const hasDetail =
     body !== undefined ||
     label?.commandDetail != null ||
+    label?.mcpArgumentsDetail != null ||
     results.length > 0 ||
     (call !== undefined && diffFromToolCall(call.name, call.input) !== null)
   let resultPreview = ''

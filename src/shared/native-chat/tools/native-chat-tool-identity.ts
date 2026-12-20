@@ -1,6 +1,10 @@
 import type { NativeChatMcpAppRef } from '../mcp-apps/native-chat-mcp-app'
 import { formatNativeChatDuration } from '../transcript/turns/native-chat-turn-status'
 import { sliceAtCodeUnitLimit } from '../../text/surrogate-safe-text-slice'
+import {
+  normalizeAntigravityMcpServerName,
+  unwrapAntigravityMcpCall
+} from './native-chat-mcp-call-unwrap'
 
 export type NativeChatWebSearchResult = { title: string; url: string }
 
@@ -44,14 +48,27 @@ export function formatToolDuration(
     : formatNativeChatDuration(durationMs / 1000)
 }
 
-/** Only explicit provider identity or the reserved MCP prefix proves a tool is MCP. */
+/** Only explicit provider identity, call_mcp_tool input, or the reserved MCP prefix proves a tool is MCP. */
 export function mcpToolIdentity(
   name: string,
-  identity?: NativeChatMcpIdentity
+  identity?: NativeChatMcpIdentity,
+  input?: unknown
 ): NativeChatMcpIdentity | null {
+  const explicitServer = identity?.server.trim()
+  const explicitTool = identity?.tool.trim()
+  if (explicitServer && explicitTool) {
+    return {
+      server: normalizeAntigravityMcpServerName(explicitServer),
+      tool: explicitTool
+    }
+  }
+  const unwrapped = unwrapAntigravityMcpCall(name, input)
+  if (unwrapped) {
+    return unwrapped.mcpIdentity
+  }
   const match = /^mcp__([^\s]+?)__(\S+)$/.exec(name.trim())
-  const server = identity?.server ?? match?.[1]
-  const tool = identity?.tool ?? match?.[2]
+  const server = match?.[1]
+  const tool = match?.[2]
   if (!server || !tool) {
     return null
   }

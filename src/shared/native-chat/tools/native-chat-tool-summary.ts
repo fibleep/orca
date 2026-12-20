@@ -8,6 +8,11 @@ import { isToolCallBlock, type NativeChatBlock } from '../native-chat-types'
 import { beginPatchFirstPath } from './native-chat-begin-patch'
 import * as textSlice from '../../text/surrogate-safe-text-slice'
 import { formatToolInputPreview } from './native-chat-tool-input-preview'
+import {
+  primaryMcpArgumentSummary,
+  resolveNativeChatMcpIdentity,
+  unwrapNativeChatToolInput
+} from './native-chat-mcp-call-unwrap'
 import { toolInputRecordFilePath } from './native-chat-tool-file-path'
 
 export { formatToolInputPreview }
@@ -237,7 +242,16 @@ export function toolRunSummaryMembers(blocks: readonly NativeChatBlock[]): ToolR
     if (!name) {
       continue
     }
-    members.push({ name, arg: briefToolArg(block.input), mcpIdentity: block.mcpIdentity })
+    const mcpIdentity = resolveNativeChatMcpIdentity(name, block.mcpIdentity, block.input)
+    let arg: string
+    if (mcpIdentity) {
+      const unwrapped = normalizeToolInput(unwrapNativeChatToolInput(name, block.input))
+      const summary = primaryMcpArgumentSummary(unwrapped, normalizedToolFilePath(unwrapped))
+      arg = summary ? textSlice.sliceAtCodeUnitLimit(summary, 28) : briefToolArg(unwrapped)
+    } else {
+      arg = briefToolArg(block.input)
+    }
+    members.push({ name, arg, mcpIdentity })
     if (members.length >= MAX_TOOL_RUN_SUMMARY_PARTS) {
       break
     }

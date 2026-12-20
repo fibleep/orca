@@ -38,12 +38,14 @@ function ToolLineDetail({
   body,
   fullCommand,
   commandLanguage,
+  mcpArgumentsDetail,
   results
 }: {
   block: NativeChatBlock
   body: NativeChatToolResultBlock | undefined
   fullCommand: string | null
   commandLanguage: string | null
+  mcpArgumentsDetail: string | null
   results: NativeChatWebSearchResult[]
 }): React.JSX.Element {
   const diff = isToolCallBlock(block)
@@ -51,6 +53,9 @@ function ToolLineDetail({
     : isToolResultBlock(block)
       ? diffFromText(block.output)
       : null
+  const isJsonMcpArgs =
+    mcpArgumentsDetail !== null &&
+    (mcpArgumentsDetail.startsWith('{') || mcpArgumentsDetail.startsWith('['))
   return (
     <div className="ml-5 space-y-1.5 py-1">
       {results.length > 0 ? <NativeChatSearchResults results={results} /> : null}
@@ -64,6 +69,18 @@ function ToolLineDetail({
             <NativeChatHighlightedCode code={fullCommand} language={commandLanguage} />
           ) : (
             fullCommand
+          )}
+        </pre>
+      ) : null}
+      {!diff && !fullCommand && mcpArgumentsDetail ? (
+        <pre
+          data-native-chat-code-content
+          className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-chat-code-border bg-chat-code-surface p-2 font-mono text-chat-code text-chat-foreground scrollbar-sleek"
+        >
+          {isJsonMcpArgs ? (
+            <NativeChatHighlightedCode code={mcpArgumentsDetail} language="json" />
+          ) : (
+            mcpArgumentsDetail
           )}
         </pre>
       ) : null}
@@ -146,7 +163,11 @@ export function NativeChatToolLine({
             >
               {label?.verb ??
                 (isCall ? (
-                  <NativeChatToolName name={name} mcpIdentity={block.mcpIdentity} />
+                  <NativeChatToolName
+                    name={name}
+                    mcpIdentity={block.mcpIdentity}
+                    input={block.input}
+                  />
                 ) : (
                   name
                 ))}
@@ -181,6 +202,7 @@ export function NativeChatToolLine({
             body={body}
             fullCommand={fullCommand}
             commandLanguage={label?.commandLanguage ?? null}
+            mcpArgumentsDetail={label?.mcpArgumentsDetail ?? null}
             results={results}
           />
         </NativeChatExpandable>

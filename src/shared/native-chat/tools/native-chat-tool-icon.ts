@@ -1,4 +1,5 @@
 import type { NativeChatMcpIdentity } from './native-chat-tool-identity'
+import { resolveNativeChatMcpIdentity } from './native-chat-mcp-call-unwrap'
 /** Share category glyphs across lifecycle states; change tone/failure marks only, preserving identity.
  * Glyphs are decorative: render the identifying tool word alongside them, never alone. */
 import { EDIT_TOOL_NAMES } from './native-chat-diff'
@@ -135,7 +136,8 @@ export function nativeChatToolCategory(
   input?: unknown
 ): NativeChatToolCategory | null {
   const word = rowWord.trim().toLowerCase()
-  if (word.startsWith(MCP_TOOL_PREFIX) || (mcpIdentity?.server && mcpIdentity.tool)) {
+  const resolvedMcp = resolveNativeChatMcpIdentity(rowWord, mcpIdentity, input)
+  if (word.startsWith(MCP_TOOL_PREFIX) || (resolvedMcp?.server && resolvedMcp.tool)) {
     return 'mcpToolCall'
   }
   // Commands can carry patches without applying them; command identity takes precedence over edit vocabulary.

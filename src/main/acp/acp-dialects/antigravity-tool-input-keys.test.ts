@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { diffFromToolCall } from '../../../shared/native-chat/tools/native-chat-diff'
 import { describeToolInput } from '../../../shared/native-chat/tools/native-chat-tool-summary'
+import { AcpItemOwnership } from '../timeline/acp-item-ownership'
+import { AcpToolTimeline } from '../timeline/acp-tool-timeline'
 import { ANTIGRAVITY_ACP_DIALECT } from './antigravity-dialect'
 
 function normalizedInput(rawInput: unknown): unknown {
@@ -101,5 +103,55 @@ describe('Antigravity tool input keys', () => {
     expect(
       ANTIGRAVITY_ACP_DIALECT.normalizeToolUpdate?.({ toolCallId: 'call-1', status: 'completed' })
     ).not.toHaveProperty('rawInput')
+  })
+
+  it('unwraps live call_mcp_tool updates and retains mcpIdentity and Arguments on completion', () => {
+    const owners = new AcpItemOwnership()
+    owners.open('turn-1')
+    const timeline = new AcpToolTimeline(owners)
+    const opened = timeline.translate(
+      {
+        toolCallId: 'mcp-1',
+        name: 'call_mcp_tool',
+        kind: 'execute',
+        status: 'in_progress',
+        rawInput: {
+          ServerName: 'migrated-settings_aside',
+          ToolName: 'memory_search',
+          Arguments: { queries: ['orca'] }
+        }
+      },
+      ANTIGRAVITY_ACP_DIALECT,
+      { turn: 'turn-1' }
+    )
+    expect(opened[0]).toMatchObject({
+      type: 'item.open',
+      body: {
+        kind: 'tool-call',
+        name: 'call_mcp_tool',
+        mcpIdentity: { server: 'aside', tool: 'memory_search' },
+        input: { queries: ['orca'] }
+      }
+    })
+
+    const closed = timeline.translate(
+      {
+        toolCallId: 'mcp-1',
+        status: 'completed',
+        rawOutput: { combinedOutput: 'found 2 notes', exitCode: 0 }
+      },
+      ANTIGRAVITY_ACP_DIALECT,
+      { turn: 'turn-1' }
+    )
+    expect(closed[0]).toMatchObject({
+      type: 'item.close',
+      body: {
+        kind: 'tool-call',
+        name: 'call_mcp_tool',
+        mcpIdentity: { server: 'aside', tool: 'memory_search' },
+        input: { queries: ['orca'] },
+        exitCode: 0
+      }
+    })
   })
 })

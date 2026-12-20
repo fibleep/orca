@@ -8,7 +8,6 @@ import { sliceAtCodeUnitLimit } from '../../../shared/text/surrogate-safe-text-s
 import { AcpAgentError, acpErrorDataWords } from '../transport/acp-errors'
 import { readAcpPermissionRequest } from '../protocol/acp-permission-requests'
 import { acpPermissionPresentation } from '../requests/acp-timeline-requests'
-import type { ToolCallUpdate } from '../generated/acp-protocol.generated'
 import type { AcpDialect, AcpRequestPresentation } from './acp-dialect'
 import {
   antigravityQuestionForm,
@@ -32,7 +31,10 @@ import {
   unwrapAntigravityWarningFrame
 } from './antigravity-executor-error'
 import { antigravityQuotaFailure, isAntigravityQuotaNotice } from './antigravity-quota-notice'
-import { aliasAntigravityToolInputKeys } from './antigravity-tool-input-keys'
+import {
+  normalizeAntigravityToolUpdate,
+  unwrapAntigravityMcpUpdate
+} from './antigravity-tool-update'
 import {
   ANTIGRAVITY_MODEL_VARIANT_FAMILIES,
   antigravityFamilyEfforts,
@@ -64,52 +66,6 @@ function warnedApproval(method: string, params: unknown): AcpRequestPresentation
   return warning
     ? acpPermissionPresentation(params, sliceAtCodeUnitLimit(warning, WARNING_MAX_CHARS))
     : undefined
-}
-
-// Normalize the server's command-field variants to command/cwd and stdout/exitCode, and its
-// capitalised argument keys to the spellings Orca's rows read.
-const optionalText = lazyZodSchema(() => z.string().optional())
-const commandFieldsSchema = lazyZodSchema(() =>
-  z.looseObject({
-    CommandLine: optionalText,
-    command_line: optionalText,
-    commandLine: optionalText,
-    Cwd: optionalText,
-    WorkingDirectory: optionalText,
-    working_dir: optionalText,
-    workingDir: optionalText,
-    cwd: optionalText,
-    combinedOutput: optionalText,
-    combined_output: optionalText,
-    exitCode: z.number().int().safe().optional(),
-    exit_code: z.number().int().safe().optional()
-  })
-)
-
-function normalizeToolUpdate(update: ToolCallUpdate): ToolCallUpdate {
-  const input = commandFieldsSchema.safeParse(update.rawInput).data
-  const output = commandFieldsSchema.safeParse(update.rawOutput).data
-  const command = input?.CommandLine ?? input?.command_line ?? input?.commandLine
-  const cwd =
-    input?.Cwd ?? input?.WorkingDirectory ?? input?.working_dir ?? input?.workingDir ?? input?.cwd
-  const stdout = output?.combinedOutput ?? output?.combined_output
-  const exitCode = output?.exitCode ?? output?.exit_code
-  const rawInput =
-    command === undefined
-      ? aliasAntigravityToolInputKeys(update.rawInput)
-      : { command, ...(cwd === undefined ? {} : { cwd }) }
-  return {
-    ...update,
-    ...(rawInput === update.rawInput ? {} : { rawInput }),
-    ...(stdout === undefined && exitCode === undefined
-      ? {}
-      : {
-          rawOutput: {
-            ...(stdout === undefined ? {} : { stdout }),
-            ...(exitCode === undefined ? {} : { exitCode })
-          }
-        })
-  }
 }
 
 const cloudCodeErrorSchema = lazyZodSchema(() =>
@@ -247,7 +203,7 @@ export const ANTIGRAVITY_ACP_DIALECT: AcpDialect = {
   canOutliveFailedTurn: (call) => call.name === 'schedule' || call.name === 'run_workflow',
   // Older releases end the turn while subagents run; before 1.5.10 results wait for a prompt (#52194).
   outdatedBelow: { version: '1.5.15', notice: 'antigravity-outdated' },
-  normalizeToolUpdate,
+  normalizeToolUpdate: normalizeAntigravityToolUpdate,
   promptErrorDetail,
   sessionLost: (error, sessionId) => {
     const detail = acpErrorDataWords(error.data)
@@ -321,6 +277,7 @@ export const ANTIGRAVITY_ACP_DIALECT: AcpDialect = {
   },
   // Avoid using the full command line as the tool name.
   toolName: (update) => (update.kind === 'execute' ? 'execute' : undefined),
+  toolMcpIdentity: (update) => unwrapAntigravityMcpUpdate(update)?.mcpIdentity,
   builtinCommands: () => (command, reported) =>
     command.name === 'goal' &&
     command.description === AGY_GOAL_DESCRIPTION &&

@@ -1,3 +1,4 @@
+import type { NativeChatMcpIdentity } from '../../../shared/native-chat/tools/native-chat-tool-identity'
 import type { AgentSessionHostStatusPresentation } from '../../../shared/agent-session/view/agent-session-host-status-rows'
 import type { AgentSessionAccountKind } from '../../../shared/agent-session/failures/agent-session-availability'
 import type {
@@ -295,6 +296,7 @@ export type AcpDialect = AcpHiddenCommands & {
   /** The call's own input already shows its edits, so its `diffCount` diff items would show each file twice. */
   diffRepeatsCall?(call: AgentJournalToolCallItem, diffCount: number): boolean
   toolName?(update: ToolCallUpdate): string | undefined
+  toolMcpIdentity?(update: ToolCallUpdate): NativeChatMcpIdentity | undefined
   toolBackgroundTasks?(
     update: ToolCallUpdate,
     tool: AgentJournalToolCallItem,

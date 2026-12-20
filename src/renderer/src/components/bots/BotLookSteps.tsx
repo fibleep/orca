@@ -8,6 +8,7 @@ import { projectStructuredAgentSessionMessages } from '../native-chat/conversati
 import { nativeChatToolRowVerb } from '../native-chat/tools/lines/native-chat-tool-line-label'
 import { NativeChatToolIcon } from '../native-chat/tools/lines/NativeChatToolIcon'
 import { nativeChatToolLineLabel } from '../../../../shared/native-chat/tools/native-chat-tool-line-label'
+import { mcpToolIdentity } from '../../../../shared/native-chat/tools/native-chat-tool-identity'
 import { LOOK_STEPS_SHOWN, lookSteps, type LookStep } from '../../../../shared/bots/bot-look-steps'
 import { ORCA_CLI_SHELL_LAUNCHER } from '../../../../shared/cli/orca-cli-display-command'
 import { GitHubIcon } from '../icons/GitHubIcon'
@@ -55,7 +56,9 @@ function stepText(step: LookStep): string {
       // quotes), and the label is already collapsed and clipped, so every copy reads as `orca`.
       const target = label.target.replaceAll(ORCA_CLI_SHELL_LAUNCHER, 'orca')
       if (!label.verb) {
-        return target || step.call.name
+        const mcp = mcpToolIdentity(step.call.name, step.call.mcpIdentity, step.call.input)
+        const name = mcp ? `${mcp.server} · ${mcp.tool}` : step.call.name
+        return mcp && target ? `${name} ${target}` : target || name
       }
       const verb = nativeChatToolRowVerb(label.verb)
       return target ? `${verb} ${target}` : verb

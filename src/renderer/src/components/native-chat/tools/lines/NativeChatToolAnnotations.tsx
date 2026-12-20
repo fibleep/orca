@@ -11,16 +11,23 @@ import {
 
 export function NativeChatToolName({
   name,
-  mcpIdentity
+  mcpIdentity,
+  input
 }: {
   name: string
   mcpIdentity?: NativeChatMcpIdentity
+  input?: unknown
 }): React.JSX.Element {
-  const identity = mcpToolIdentity(name, mcpIdentity)
+  const identity = mcpToolIdentity(name, mcpIdentity, input)
   return identity ? (
-    <span title={name} className="inline-flex min-w-0 items-center gap-1.5">
+    <span
+      title={`${identity.server} · ${identity.tool}`}
+      className="inline-flex min-w-0 items-center gap-1.5"
+    >
       <span className="truncate">{identity.server}</span>
-      <span className="font-normal text-chat-foreground-faint">/</span>
+      <span aria-hidden="true" className="font-normal text-chat-foreground-faint">
+        ·
+      </span>
       <span className="truncate font-normal">{identity.tool}</span>
     </span>
   ) : (

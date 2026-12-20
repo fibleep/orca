@@ -184,16 +184,13 @@ export class AcpToolTimeline {
     } else {
       this.whole.delete(update.toolCallId)
     }
+    const mcpIdentity = dialect.toolMcpIdentity?.(raw) ?? previous?.body.mcpIdentity
+    const toolName = (mcpIdentity ? undefined : dialect.toolName?.(update)) ?? update.name
     const body: AgentJournalToolCallItem = {
       kind: 'tool-call',
       callId: update.toolCallId,
-      name:
-        dialect.toolName?.(update) ??
-        update.name ??
-        previous?.body.name ??
-        update.title ??
-        update.kind ??
-        'tool',
+      name: toolName ?? previous?.body.name ?? update.title ?? update.kind ?? 'tool',
+      ...(mcpIdentity ? { mcpIdentity } : {}),
       input:
         input === undefined
           ? (previous?.body.input ?? null)
