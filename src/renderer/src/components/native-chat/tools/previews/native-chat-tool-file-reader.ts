@@ -21,8 +21,13 @@ import type {
 import { sharedPromiseSettlementWaiters } from '../../../../../../shared/concurrency/promise-settlement-waiters'
 import { isRuntimePathAbsolute } from '../../../../../../shared/file-access/cross-platform-path'
 import { nativeChatAttachmentPreviewKind } from '../../../../../../shared/native-chat/attachments/native-chat-attachment-preview-kind'
+import type {
+  Model3dFormat,
+  Model3dHoverSummary
+} from '../../../../../../shared/file-preview/model3d/model3d-types'
 import { resolveNativeChatFileLink } from '../../links/actions/native-chat-file-link'
 import { createHoverPreviewCache } from '../../links/previews/native-chat-hover-preview-cache'
+import { readModel3dHoverPreview } from './native-chat-tool-model3d-hover'
 import {
   nativeChatImageFileLinkContext,
   type NativeChatMarkdownImageOwner
@@ -46,6 +51,13 @@ export type ToolFileHoverPreview =
       kind: 'binary'
       size?: number
       mtime?: number
+    }
+  | {
+      kind: 'model3d'
+      format: Model3dFormat
+      size?: number
+      mtime?: number
+      summary?: Model3dHoverSummary
     }
   | {
       kind: 'error'
@@ -210,6 +222,15 @@ export async function readToolFileHoverPreview(
     wakeWslDistro: false
   })
   try {
+    if (kind === 'model3d') {
+      return await readModel3dHoverPreview(
+        runtimeContext,
+        readArgs,
+        absolutePath,
+        signal,
+        HOVER_READ_TIMEOUT_MS
+      )
+    }
     if (kind === 'pdf' || kind === 'video' || kind === 'audio' || kind === 'none') {
       if (runtimeContext.connectionId) {
         return { kind: 'binary' }

@@ -6,16 +6,10 @@ import { useTranslate, type Translate } from '@/i18n/use-translate'
 import { CsvViewer, ImageViewer, MediaViewer } from '@/components/editor/editor-lazy-views'
 import type { RuntimeFileOperationArgs } from '@/runtime/files/runtime-file-client-types'
 import type { RuntimeClientTarget } from '../../../../../../shared/remote-runtime/host-catalog/runtime-client-target'
+import { lazyWithRetry as lazy } from '@/app-shell/startup/lazy-with-retry'
 import { AGENT_SESSION_ATTACHMENT_MAX_BYTES } from '../../../../../../shared/agent-session/agent-session-attachments'
-import {
-  ATTACHMENT_RANGE_BASE64_CHARS,
-  attachmentBase64Ranges,
-  AttachmentOverSizeLimitError
-} from '../../../../../../shared/agent-session/agent-session-attachment-paged-read'
-import {
-  attachmentTextBytes,
-  type AttachmentTextRead
-} from '../../../../../../shared/attachment-text/attachment-text-source'
+import { AttachmentOverSizeLimitError } from '../../../../../../shared/agent-session/agent-session-attachment-paged-read'
+import type { AttachmentTextRead } from '../../../../../../shared/attachment-text/attachment-text-source'
 import { formatBytesOneDecimal } from '../../../../../../shared/text/format-bytes'
 import { filePreviewForPath } from '../../../../../../shared/file-preview/file-preview-kind'
 import {
@@ -25,13 +19,17 @@ import {
 import { chatTextAttachmentName } from '../../../../../../shared/native-chat/attachments/native-chat-text-attachment-references'
 import { NativeChatTextAttachmentPreview } from '../text/NativeChatTextAttachmentPreview'
 import { formatAttachmentPreviewError } from '../text/native-chat-text-attachment-error'
-import { createChatAttachmentReader } from '../text/native-chat-text-attachment-read'
+import {
+  loadStoredAttachment,
+  splitAtRanges,
+  storedRanges,
+  type LoadedStoredAttachment
+} from './native-chat-attachment-load'
 import { saveNativeChatAttachment } from './native-chat-attachment-save'
 import { NativeChatAttachmentPreviewHeader } from './NativeChatAttachmentPreviewHeader'
 import { useNativeChatAttachmentPreviewActions } from './use-native-chat-attachment-preview-actions'
 
-// The editor pages CSVs past this size; a larger one opens as paged text instead of a grid.
-const CSV_GRID_MAX_BYTES = 1024 * 1024
+const Model3dViewer = lazy(() => import('../model3d/Model3dViewer'))
 
 type Props = {
   path: string
@@ -85,90 +83,9 @@ export function NativeChatAttachmentPreview({
   )
 }
 
-/** The stored attachment's base64 ranges as read; each decodes alone, so Save writes them as they are. */
-async function* storedRanges(
-  path: string,
-  target: RuntimeClientTarget | null,
-  maxBytes: number,
-  signal: AbortSignal,
-  onProgress: (bytes: number, total: number) => void = () => {},
-  stagedScope?: string,
-  reader?: AttachmentTextRead
-): AsyncGenerator<string> {
-  const read = reader ?? createChatAttachmentReader(target, undefined, stagedScope)
-  for await (const range of attachmentBase64Ranges(
-    (request) => read(request, signal),
-    path,
-    maxBytes
-  )) {
-    onProgress(range.offset, range.size)
-    yield range.base64
-  }
-}
-
-function* splitAtRanges(content: string): Generator<string> {
-  for (let at = 0; at < content.length; at += ATTACHMENT_RANGE_BASE64_CHARS) {
-    yield content.slice(at, at + ATTACHMENT_RANGE_BASE64_CHARS)
-  }
-}
-
-type Loaded = {
-  ranges: string[]
-  size: number
-  mediaUrl: string | null
-  csv: string | null
-  /** Whole base64, for the image and PDF viewers. */
-  content: string
-}
-
-async function loadStoredAttachment(
-  path: string,
-  kind: NativeChatAttachmentPreviewKind,
-  target: RuntimeClientTarget | null,
-  signal: AbortSignal,
-  onProgress: (bytes: number, total: number) => void,
-  stagedScope?: string,
-  reader?: AttachmentTextRead
-): Promise<Loaded> {
-  // Players and the grid need bytes; each range is decoded as it arrives, not in one pass at the end.
-  const parts: Uint8Array<ArrayBuffer>[] = []
-  const ranges: string[] = []
-  let size = 0
-  const maxBytes = kind === 'csv' ? CSV_GRID_MAX_BYTES : AGENT_SESSION_ATTACHMENT_MAX_BYTES
-  const whole = kind === 'image' || kind === 'pdf'
-  for await (const range of storedRanges(
-    path,
-    target,
-    maxBytes,
-    signal,
-    (bytes, total) => {
-      size = total
-      onProgress(bytes, total)
-    },
-    stagedScope,
-    reader
-  )) {
-    ranges.push(range)
-    if (!whole) {
-      parts.push(attachmentTextBytes(range))
-    }
-  }
-  const blob = new Blob(parts, { type: filePreviewForPath(path)?.mimeType })
-  const csv = kind === 'csv' ? await blob.text() : null
-  signal.throwIfAborted()
-  return {
-    // Image and PDF viewers take one string; Save splits it back at range boundaries.
-    ranges: whole ? [] : ranges,
-    size,
-    mediaUrl: kind === 'audio' || kind === 'video' ? URL.createObjectURL(blob) : null,
-    csv,
-    content: whole ? ranges.join('') : ''
-  }
-}
-
 type LoadState =
   | { status: 'loading'; bytes: number; total: number }
-  | ({ status: 'ready' } & Loaded)
+  | ({ status: 'ready' } & LoadedStoredAttachment)
   | { status: 'error'; error: unknown }
   // A CSV past the grid's limit reads as paged text.
   | { status: 'tooLargeForGrid' }
@@ -356,7 +273,9 @@ function FilePreviewDialog({
             </PreviewMessage>
           ) : loaded ? (
             <Suspense fallback={<PreviewLoading />}>
-              {loaded.csv !== null ? (
+              {loaded.modelBytes !== null ? (
+                <Model3dViewer bytes={loaded.modelBytes} filePath={path} />
+              ) : loaded.csv !== null ? (
                 <CsvViewer content={loaded.csv} filePath={path} />
               ) : loaded.mediaUrl && mimeType ? (
                 <MediaViewer src={loaded.mediaUrl} mimeType={mimeType} filePath={path} />

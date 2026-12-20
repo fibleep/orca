@@ -207,6 +207,67 @@ describe('readToolFileHoverPreview security and boundaries', () => {
     expect(result).toEqual({ kind: 'error', reason: 'unreadable' })
     expect(toolFileHoverCacheKey(context, 's-1', '/srv/repo/a.md')).toContain('3')
   })
+
+  it('skips reading 3D files over 2 MB on hover and parses small STLs into a hover summary', async () => {
+    const context = {
+      target: { kind: 'local' as const },
+      worktreeId: 'wt-1',
+      worktreePath: '/repo'
+    }
+    STAT_FILE.mockResolvedValueOnce({
+      isDirectory: false,
+      size: 5 * 1024 * 1024,
+      mtime: 100
+    })
+    const large = await readToolFileHoverPreview(
+      context,
+      '/repo/big.stl',
+      new AbortController().signal
+    )
+    expect(large).toEqual({
+      kind: 'model3d',
+      format: 'stl',
+      size: 5 * 1024 * 1024,
+      mtime: 100
+    })
+    expect(READ_FILE_CHUNK).not.toHaveBeenCalled()
+
+    const buffer = new ArrayBuffer(84 + 50)
+    const view = new DataView(buffer)
+    view.setUint32(80, 1, true)
+    view.setFloat32(96, 40, true)
+    view.setFloat32(112, 20, true)
+    view.setFloat32(128, 10, true)
+    let binary = ''
+    for (const byte of new Uint8Array(buffer)) {
+      binary += String.fromCharCode(byte)
+    }
+    STAT_FILE.mockResolvedValueOnce({ isDirectory: false, size: buffer.byteLength, mtime: 200 })
+    READ_FILE_CHUNK.mockResolvedValueOnce({
+      contentBase64: btoa(binary),
+      bytesRead: buffer.byteLength,
+      eof: true,
+      size: buffer.byteLength,
+      mtime: 200
+    })
+    const small = await readToolFileHoverPreview(
+      context,
+      '/repo/small.stl',
+      new AbortController().signal
+    )
+    expect(small.kind).toBe('model3d')
+    if (small.kind === 'model3d') {
+      expect(small.summary).toMatchObject({
+        triangleCount: 1,
+        dimensionsMm: [40, 20, 10],
+        unitsInMm: true,
+        fitsBambuA1Bed: true
+      })
+    }
+    expect(READ_FILE_CHUNK).toHaveBeenCalledWith(
+      expect.objectContaining({ filePath: '/repo/small.stl', access: undefined })
+    )
+  })
 })
 
 describe('createRuntimeFileAttachmentReader', () => {

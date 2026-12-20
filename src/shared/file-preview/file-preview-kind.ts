@@ -2,8 +2,15 @@ import { IMAGE_FILE_MIME_TYPES } from './image-mime-types'
 import { MEDIA_FILE_MIME_TYPES } from './media-mime-types'
 import { isKnownRasterImageMimeType } from './raster-image-preview-limits'
 
-export type FilePreviewKind = 'image' | 'pdf' | 'audio' | 'video'
+export type FilePreviewKind = 'image' | 'pdf' | 'audio' | 'video' | 'model3d'
 export type FilePreview = { kind: FilePreviewKind; mimeType: string }
+
+export const MODEL_3D_PREVIEW_MIME_TYPES: Readonly<Record<string, string>> = Object.freeze({
+  '.stl': 'model/stl',
+  '.3mf': 'model/3mf',
+  '.glb': 'model/gltf-binary',
+  '.obj': 'model/obj'
+})
 
 /** Images and PDFs, which local reads, `files.readPreview` and git blobs send whole. */
 export const IMAGE_AND_PDF_PREVIEW_MIME_TYPES: Readonly<Record<string, string>> = Object.freeze({
@@ -30,6 +37,10 @@ export function filePreviewForPath(filePath: string): FilePreview | null {
   if (media) {
     return { kind: media.startsWith('audio/') ? 'audio' : 'video', mimeType: media }
   }
+  const model3d = MODEL_3D_PREVIEW_MIME_TYPES[extension]
+  if (model3d) {
+    return { kind: 'model3d', mimeType: model3d }
+  }
   return null
 }
 
@@ -47,4 +58,9 @@ export function streamsPreviewByRange(preview: FilePreview | null): boolean {
 /** Images and PDFs read a URL when their viewer asks, and base64 elsewhere (diffs, the web client). */
 export function isDocumentPreview(preview: FilePreview | null): boolean {
   return preview?.kind === 'image' || preview?.kind === 'pdf'
+}
+
+/** Previews backed by `orca-media://` grants (excludes client-parsed 3D models). */
+export function isRangeOrDocumentPreview(preview: FilePreview | null): boolean {
+  return isDocumentPreview(preview) || streamsPreviewByRange(preview)
 }

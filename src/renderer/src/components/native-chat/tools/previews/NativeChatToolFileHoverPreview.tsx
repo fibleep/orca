@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon'
 import { getCachedLocalImageBytes } from '@/components/editor/document-images/local-image-src-cache'
 import {
@@ -7,13 +7,19 @@ import {
 } from '@/components/editor/document-images/local-image-src-path'
 import { useLocalImageSrcResult } from '@/components/editor/document-images/useLocalImageSrc'
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
-import { useTranslate } from '@/i18n/use-translate'
+import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import { cn } from '@/lib/class-names'
 import { chatImageAccess } from '@/lib/files/access/local-file-access'
 import { basename } from '@/lib/path'
 import type { RuntimeFileOperationArgs } from '@/runtime/files/runtime-file-client-types'
 import { filePreviewForPath } from '../../../../../../shared/file-preview/file-preview-kind'
+import {
+  formatModel3dDimensions,
+  type Model3dHoverSummary
+} from '../../../../../../shared/file-preview/model3d/model3d-types'
 import { formatFileSize } from '../../../../../../shared/text/format-bytes'
+import { defaultModel3dCamera } from '../../media/model3d/model3d-camera'
+import { renderModel3dCanvas2d } from '../../media/model3d/model3d-canvas2d-renderer'
 import {
   loadToolFileHoverPreview,
   readCachedToolFileHoverPreview,
@@ -225,6 +231,8 @@ function FileHoverPreview({
             {preview.truncated ? '\n…' : ''}
           </pre>
         )
+      ) : preview.kind === 'model3d' ? (
+        <Model3dHoverBody format={preview.format} summary={preview.summary} size={preview.size} />
       ) : preview.kind === 'error' ? (
         <p className="mt-2 text-2xs text-muted-foreground">
           {preview.reason === 'directory'
@@ -234,9 +242,80 @@ function FileHoverPreview({
       ) : null}
       {preview?.kind !== 'error' ? (
         <p className="mt-2 text-2xs text-muted-foreground">
-          {t('components.native-chat.toolFilePreview.clickToPreview', 'Click to preview')}
+          {preview?.kind === 'model3d'
+            ? t(
+                'components.native-chat.toolFilePreview.clickToInspect3d',
+                'Click to inspect 3D model'
+              )
+            : t('components.native-chat.toolFilePreview.clickToPreview', 'Click to preview')}
         </p>
       ) : null}
+    </div>
+  )
+}
+
+function Model3dHoverBody({
+  format,
+  summary,
+  size
+}: {
+  format: string
+  summary?: Model3dHoverSummary
+  size?: number
+}): React.JSX.Element {
+  const t = useTranslate()
+  const intlLocale = useIntlLocale()
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas || !summary) {
+      return
+    }
+    const isDark = (canvas.closest('.dark, .light') ?? document.documentElement).classList.contains(
+      'dark'
+    )
+    renderModel3dCanvas2d(
+      canvas,
+      {
+        positions: summary.previewPositions,
+        bounds: summary.bounds,
+        upAxis: summary.upAxis,
+        unitsInMm: summary.unitsInMm
+      },
+      defaultModel3dCamera(summary.bounds),
+      { wireframe: false, showGrid: false, isDark }
+    )
+  }, [summary])
+
+  if (!summary) {
+    return (
+      <p className="mt-2 text-2xs text-muted-foreground">
+        {format.toUpperCase()}
+        {size !== undefined ? ` · ${formatFileSize(size)}` : ''}
+      </p>
+    )
+  }
+
+  return (
+    <div className="mt-2 space-y-1.5">
+      <canvas
+        ref={canvasRef}
+        width={288}
+        height={144}
+        className="block h-36 w-full rounded-md border border-border bg-muted"
+      />
+      <p className="truncate text-2xs text-muted-foreground tabular-nums">
+        {formatModel3dDimensions(summary.dimensionsMm, summary.unitsInMm)} ·{' '}
+        {summary.triangleCount.toLocaleString(intlLocale)}{' '}
+        {t('components.native-chat.model3d.triangles', 'triangles')}
+        {summary.unitsInMm
+          ? ` · ${
+              summary.fitsBambuA1Bed
+                ? t('components.native-chat.model3d.fitsA1Bed', 'Fits A1 bed')
+                : t('components.native-chat.model3d.exceedsA1Bed', 'Exceeds 256 mm A1 bed')
+            }`
+          : ''}
+      </p>
     </div>
   )
 }

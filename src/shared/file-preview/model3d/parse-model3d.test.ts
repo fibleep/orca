@@ -1,0 +1,196 @@
+import { zipSync } from 'fflate'
+import { describe, expect, it } from 'vitest'
+import { parseModel3d } from './parse-model3d'
+
+function makeBinaryStl(headerText: string, maxX = 100): Uint8Array {
+  const triangles = [
+    [
+      [0, 0, 0],
+      [maxX, 0, 0],
+      [maxX, 40, 0]
+    ],
+    [
+      [0, 0, 0],
+      [maxX, 40, 0],
+      [0, 0, 25]
+    ]
+  ]
+  const buffer = new ArrayBuffer(84 + triangles.length * 50)
+  const bytes = new Uint8Array(buffer)
+  for (let i = 0; i < Math.min(headerText.length, 80); i += 1) {
+    bytes[i] = headerText.charCodeAt(i)
+  }
+  const view = new DataView(buffer)
+  view.setUint32(80, triangles.length, true)
+  triangles.forEach((tri, index) => {
+    const off = 84 + index * 50
+    view.setFloat32(off, 0, true)
+    view.setFloat32(off + 4, 0, true)
+    view.setFloat32(off + 8, 1, true)
+    tri.forEach(([x, y, z], vIdx) => {
+      const vOff = off + 12 + vIdx * 12
+      view.setFloat32(vOff, x, true)
+      view.setFloat32(vOff + 4, y, true)
+      view.setFloat32(vOff + 8, z, true)
+    })
+  })
+  return bytes
+}
+
+function makeGlb(json: Record<string, unknown>, binBytes: Uint8Array): Uint8Array {
+  const encoder = new TextEncoder()
+  const rawJson = encoder.encode(JSON.stringify(json))
+  const jsonPad = (4 - (rawJson.byteLength % 4)) % 4
+  const jsonChunk = new Uint8Array(rawJson.byteLength + jsonPad)
+  jsonChunk.set(rawJson)
+  jsonChunk.fill(0x20, rawJson.byteLength)
+
+  const binPad = (4 - (binBytes.byteLength % 4)) % 4
+  const binChunk = new Uint8Array(binBytes.byteLength + binPad)
+  binChunk.set(binBytes)
+
+  const total = 12 + 8 + jsonChunk.byteLength + 8 + binChunk.byteLength
+  const out = new Uint8Array(total)
+  const view = new DataView(out.buffer)
+  view.setUint32(0, 0x46546c67, true)
+  view.setUint32(4, 2, true)
+  view.setUint32(8, total, true)
+  view.setUint32(12, jsonChunk.byteLength, true)
+  view.setUint32(16, 0x4e4f534a, true)
+  out.set(jsonChunk, 20)
+  const binOff = 20 + jsonChunk.byteLength
+  view.setUint32(binOff, binChunk.byteLength, true)
+  view.setUint32(binOff + 4, 0x004e4942, true)
+  out.set(binChunk, binOff + 8)
+  return out
+}
+
+describe('parseModel3d', () => {
+  it('parses binary STL including headers that start with "solid" and reports Bambu A1 fit', () => {
+    const fits = parseModel3d(makeBinaryStl('solid misleading binary header', 120), 'part.stl')
+    expect(fits.format).toBe('stl')
+    expect(fits.triangleCount).toBe(2)
+    expect(fits.unitsInMm).toBe(true)
+    expect(fits.dimensionsMm).toEqual([120, 40, 25])
+    expect(fits.fitsBambuA1Bed).toBe(true)
+
+    const oversize = parseModel3d(makeBinaryStl('binary oversized', 300), 'large.stl')
+    expect(oversize.dimensionsMm).toEqual([300, 40, 25])
+    expect(oversize.fitsBambuA1Bed).toBe(false)
+  })
+
+  it('parses ASCII STL facets', () => {
+    const ascii = `solid box
+      facet normal 0 0 1
+        outer loop
+          vertex 0 0 0
+          vertex 10 0 0
+          vertex 0 20 30
+        endloop
+      endfacet
+    endsolid box`
+    const parsed = parseModel3d(new TextEncoder().encode(ascii), 'box.stl')
+    expect(parsed.triangleCount).toBe(1)
+    expect(parsed.dimensionsMm).toEqual([10, 20, 30])
+    expect(parsed.fitsBambuA1Bed).toBe(true)
+  })
+
+  it('parses .3mf with unit conversion and Bambu Studio sub-model component transforms', () => {
+    const rootModel = `<?xml version="1.0" encoding="UTF-8"?>
+      <model unit="centimeter">
+        <resources>
+          <object id="1" type="model">
+            <components>
+              <component objectid="2" p:path="/3D/Objects/part.model" transform="1 0 0 0 1 0 0 0 1 2 0 0" />
+            </components>
+          </object>
+        </resources>
+        <build>
+          <item objectid="1" transform="1 0 0 0 1 0 0 0 1 0 0 0" />
+        </build>
+      </model>`
+    const partModel = `<?xml version="1.0" encoding="UTF-8"?>
+      <model unit="centimeter">
+        <resources>
+          <object id="2" type="model">
+            <mesh>
+              <vertices>
+                <vertex x="0" y="0" z="0" />
+                <vertex x="3" y="0" z="0" />
+                <vertex x="0" y="4" z="5" />
+              </vertices>
+              <triangles>
+                <triangle v1="0" v2="1" v3="2" />
+              </triangles>
+            </mesh>
+          </object>
+        </resources>
+        <build />
+      </model>`
+    const encoder = new TextEncoder()
+    const zipped = zipSync({
+      '3D/3dmodel.model': encoder.encode(rootModel),
+      '3D/Objects/part.model': encoder.encode(partModel)
+    })
+    const parsed = parseModel3d(zipped, 'plate.3mf')
+    expect(parsed.format).toBe('3mf')
+    expect(parsed.triangleCount).toBe(1)
+    expect(parsed.dimensionsMm).toEqual([30, 40, 50])
+    expect(parsed.bounds.min).toEqual([20, 0, 0])
+    expect(parsed.fitsBambuA1Bed).toBe(true)
+  })
+
+  it('parses .obj quads with texture/normal indices and negative references', () => {
+    const obj = `
+      v 0 0 0
+      v 10 0 0
+      v 10 5 0
+      v 0 5 2
+      f 1/1/1 2/2/1 3/3/1 -1//1
+    `
+    const parsed = parseModel3d(new TextEncoder().encode(obj), 'quad.obj')
+    expect(parsed.format).toBe('obj')
+    expect(parsed.triangleCount).toBe(2)
+    expect(parsed.unitsInMm).toBe(false)
+    expect(parsed.dimensionsMm).toEqual([10, 2, 5])
+  })
+
+  it('parses indexed glTF 2.0 .glb with node scale and translation', () => {
+    const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3])
+    const indices = new Uint16Array([0, 1, 2, 0, 2, 3])
+    const bin = new Uint8Array(positions.byteLength + indices.byteLength)
+    bin.set(new Uint8Array(positions.buffer), 0)
+    bin.set(new Uint8Array(indices.buffer), positions.byteLength)
+    const glb = makeGlb(
+      {
+        asset: { version: '2.0' },
+        scene: 0,
+        scenes: [{ nodes: [0] }],
+        nodes: [{ mesh: 0, scale: [2, 3, 4], translation: [1, 2, 3] }],
+        meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+        accessors: [
+          { bufferView: 0, componentType: 5126, count: 4, type: 'VEC3' },
+          { bufferView: 1, componentType: 5123, count: 6, type: 'SCALAR' }
+        ],
+        bufferViews: [
+          { buffer: 0, byteOffset: 0, byteLength: positions.byteLength },
+          { buffer: 0, byteOffset: positions.byteLength, byteLength: indices.byteLength }
+        ]
+      },
+      bin
+    )
+    const parsed = parseModel3d(glb, 'mesh.glb')
+    expect(parsed.format).toBe('glb')
+    expect(parsed.triangleCount).toBe(2)
+    expect(parsed.dimensionsMm).toEqual([2, 12, 6])
+    expect(parsed.bounds.min).toEqual([1, 2, 3])
+  })
+
+  it('rejects malformed inputs across all supported formats', () => {
+    expect(() => parseModel3d(new TextEncoder().encode('not stl'), 'bad.stl')).toThrow()
+    expect(() => parseModel3d(new Uint8Array([1, 2, 3]), 'bad.3mf')).toThrow()
+    expect(() => parseModel3d(new TextEncoder().encode('v 0 0 0\nf 1 9 2'), 'bad.obj')).toThrow()
+    expect(() => parseModel3d(new Uint8Array([1, 2, 3, 4]), 'bad.glb')).toThrow()
+    expect(() => parseModel3d(new Uint8Array([]), 'bad.txt')).toThrow()
+  })
+})

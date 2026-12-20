@@ -4,6 +4,7 @@ import { MEDIA_PREVIEW_SCHEME } from '../../shared/file-preview/media-preview-sc
 import {
   filePreviewForPath,
   isDocumentPreview,
+  isRangeOrDocumentPreview,
   streamsPreviewByRange,
   type FilePreview
 } from '../../shared/file-preview/file-preview-kind'
@@ -107,7 +108,7 @@ export async function grantRemoteFilePreview(
   store: Store
 ): Promise<PreviewUrl | null> {
   const preview = filePreviewForPath(remoteFilePath(address))
-  if (!preview) {
+  if (!preview || !isRangeOrDocumentPreview(preview)) {
     return null
   }
   // Why: proving the file and range reads here makes a missing file or an old host fail in the tab, not as a silent player error.
